@@ -7,7 +7,8 @@ enum DashboardSidePanelKind: String, Equatable {
     case cluster
     case powerHistory
 
-    var fitsContentHeight: Bool { self == .power || self == .cluster }
+    var fitsContentHeight: Bool { usesTopAnchoredViewport || self == .cluster }
+    var usesTopAnchoredViewport: Bool { self == .power || self == .powerHistory }
 }
 
 /// Shared native-window sizing for each independent tile page.
@@ -377,8 +378,8 @@ struct DashboardSidePanelView: View {
         }
         // A disclosure can update SwiftUI's intrinsic size before AppKit
         // catches up. Keep the document top-aligned even between those updates.
-        .frame(minHeight: displayedKind == .power ? 0 : nil,
-               maxHeight: displayedKind == .power ? .infinity : nil,
+        .frame(minHeight: displayedKind?.usesTopAnchoredViewport == true ? 0 : nil,
+               maxHeight: displayedKind?.usesTopAnchoredViewport == true ? .infinity : nil,
                alignment: .topLeading)
         .buttonStyle(ChipBarPressStyle())
     }

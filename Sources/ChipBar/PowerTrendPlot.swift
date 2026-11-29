@@ -70,6 +70,12 @@ struct PowerTrendPlot: View {
         let segment: Int
     }
 
+    struct ComparisonBand: Identifiable {
+        let id: String
+        let period: PowerHistoryComparison.Period
+        let tint: Color
+    }
+
     let points: [Point]
     let maximum: Double
     let timeline: TrendTimeWindow
@@ -77,6 +83,8 @@ struct PowerTrendPlot: View {
     var events: [PowerHistoryEvent] = []
     var selection: PowerHistorySelection? = nil
     var showsEventSymbols = false
+    var comparisonBands: [ComparisonBand] = []
+    var onSelectDate: ((Date) -> Void)? = nil
     var onSelect: ((PowerHistorySelection?) -> Void)? = nil
 
     var body: some View {
@@ -98,6 +106,27 @@ struct PowerTrendPlot: View {
                     let markers = PowerTrendGeometry.eventMarkers(
                         events, timeline: timeline, width: geometry.size.width, showsSymbols: showsEventSymbols)
                     ZStack {
+                        ForEach(comparisonBands) { band in
+                            if let start = timeline.fraction(for: band.period.start),
+                               let end = timeline.fraction(for: band.period.end) {
+                                let width = geometry.size.width * (end - start)
+                                let labelTop: CGFloat = comparisonBands.contains {
+                                    $0.id < band.id && $0.period.overlaps(band.period)
+                                } ? 18 : 4
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(band.tint.opacity(0.16))
+                                    .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(band.tint.opacity(0.46)) }
+                                    .overlay(alignment: .top) {
+                                        Text(band.id).font(.caption2.weight(.semibold))
+                                            .foregroundStyle(band.tint)
+                                            .padding(.top, labelTop)
+                                    }
+                                    .frame(width: width, height: geometry.size.height)
+                                    .position(x: geometry.size.width * (start + end) / 2,
+                                              y: geometry.size.height / 2)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                         Path { path in
                             for fraction in [0.0, 0.5, 1.0] {
                                 let y = PowerTrendGeometry.y(
@@ -142,8 +171,13 @@ struct PowerTrendPlot: View {
                     .clipped()
                     .contentShape(Rectangle())
                     .gesture(SpatialTapGesture().onEnded { tap in
-                        onSelect?(selection(at: tap.location, width: geometry.size.width, markers: markers))
-                    }, including: onSelect == nil ? .none : .all)
+                        if let onSelectDate, geometry.size.width > 0 {
+                            let fraction = min(1, max(0, tap.location.x / geometry.size.width))
+                            onSelectDate(timeline.start.addingTimeInterval(fraction * TrendTimeWindow.duration))
+                        } else {
+                            onSelect?(selection(at: tap.location, width: geometry.size.width, markers: markers))
+                        }
+                    }, including: onSelectDate == nil && onSelect == nil ? .none : .all)
                 }.accessibilityHidden(true)
             }
             HStack(spacing: 0) {

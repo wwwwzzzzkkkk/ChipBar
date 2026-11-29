@@ -34,6 +34,16 @@ struct PowerHistoryDetailView: View {
     @Binding var selection: PowerHistorySelection?
     let close: () -> Void
     @ObservedObject private var power = ChipBarPowerFlowModel.shared
+    @ObservedObject private var activity = ApplicationActivityModel.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var comparing = false
+    @State private var editing: PeriodSlot = .a
+    @State private var periods: [PeriodSlot: PowerHistoryComparison.Period] = [:]
+
+    private enum PeriodSlot: String, CaseIterable {
+        case a = "A", b = "B"
+        var tint: Color { self == .a ? .cyan : .purple }
+    }
 
     var body: some View {
         DashboardGlassContainer { content }
@@ -47,7 +57,7 @@ struct PowerHistoryDetailView: View {
         let visibleSelection = selection.flatMap { timeline.fraction(for: $0.date) == nil ? nil : $0 }
         let effectiveSelection = visibleSelection ?? chart.points.last.map { .sample($0.date) }
         return VStack(alignment: .leading, spacing: 10) {
-            header
+            header(selection: visibleSelection, timeline: timeline)
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
                     Text(ChipBarLocale.choose("Chip power", "芯片总功率")).font(.subheadline.weight(.semibold))
@@ -56,8 +66,11 @@ struct PowerHistoryDetailView: View {
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 PowerTrendPlot(points: chart.points, maximum: chart.maximum, timeline: timeline,
-                               accent: .primary, events: events, selection: effectiveSelection,
-                               showsEventSymbols: true, onSelect: { if let point = $0 { selection = point } })
+                               accent: .primary, events: events, selection: comparing ? nil : effectiveSelection,
+                               showsEventSymbols: true,
+                               comparisonBands: comparing ? bands(in: timeline) : [],
+                               onSelectDate: comparing ? { date in selectPeriod(at: date, in: timeline) } : nil,
+                               onSelect: { if let point = $0 { selection = point } })
                     .frame(height: 142)
                     .overlay {
                         if chart.points.isEmpty {
@@ -70,13 +83,19 @@ struct PowerHistoryDetailView: View {
             .padding(12)
             .glassTile(radius: 26)
 
-            eventStrip(events)
-            inspector(selection: effectiveSelection, events: events)
-            HistoricalApplicationUsageView(date: effectiveSelection?.date, timeline: timeline)
+            if comparing {
+                comparisonDetails(chart: chart).transition(.opacity)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    eventStrip(events)
+                    inspector(selection: effectiveSelection, events: events)
+                    HistoricalApplicationUsageView(date: effectiveSelection?.date, timeline: timeline)
+                }.transition(.opacity)
+            }
         }
     }
 
-    private var header: some View {
+    private func header(selection: PowerHistorySelection?, timeline: TrendTimeWindow) -> some View {
         HStack(spacing: 9) {
             Button(action: close) {
                 Image(systemName: "chevron.left")
@@ -91,7 +110,162 @@ struct PowerHistoryDetailView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            Button {
+                withAnimation(ChipBarMotion.optional(ChipBarMotion.selection, reduceMotion: reduceMotion)) {
+                    comparing.toggle()
+                    if comparing, periods.isEmpty, let selection {
+                        selectPeriod(at: selection.date, in: timeline)
+                    }
+                }
+            } label: {
+                Label(comparing ? ChipBarLocale.choose("Done", "完成") : ChipBarLocale.choose("Compare", "对比"),
+                      systemImage: comparing ? "checkmark" : "rectangle.split.2x1")
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .glassTile(radius: 14, interactive: true)
+            }
+            .buttonStyle(ChipBarPressStyle())
+            .accessibilityLabel(comparing ? ChipBarLocale.choose("End period comparison", "结束时段对比")
+                                : ChipBarLocale.choose("Compare two periods", "对比两个时段"))
         }
+    }
+
+    private func bands(in timeline: TrendTimeWindow) -> [PowerTrendPlot.ComparisonBand] {
+        PeriodSlot.allCases.compactMap { slot in
+            guard let period = periods[slot], period.isVisible(in: timeline) else { return nil }
+            return .init(id: slot.rawValue, period: period, tint: slot.tint)
+        }
+    }
+
+    private func selectPeriod(at date: Date, in timeline: TrendTimeWindow) {
+        periods[editing] = .init(centeredAt: date, in: timeline)
+        let other: PeriodSlot = editing == .a ? .b : .a
+        if periods[other]?.isVisible(in: timeline) != true { editing = other }
+    }
+
+    private func comparisonDetails(chart: PowerChartSnapshot) -> some View {
+        let a = periods[.a]
+        let b = periods[.b]
+        let aVisible = a?.isVisible(in: chart.timeline) == true
+        let bVisible = b?.isVisible(in: chart.timeline) == true
+        let results = PowerHistoryComparison(a: a, b: b, chart: chart, history: activity.history)
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text(ChipBarLocale.choose("Average chip power", "平均芯片功率"))
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Text(ChipBarLocale.choose("30 s per period", "每段 30 秒"))
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 6) {
+                periodButton(.a, period: a, power: results.a?.power, timeline: chart.timeline)
+                periodButton(.b, period: b, power: results.b?.power, timeline: chart.timeline)
+                metric("B − A", signedWatts(results.difference))
+                    .padding(.leading, 4)
+                    .frame(maxWidth: 75)
+            }
+            Text(comparisonHint(a: a, b: b, aVisible: aVisible, bVisible: bVisible,
+                                overlaps: results.overlaps, hasDifference: results.difference != nil))
+                .font(.caption2).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+            Text(ChipBarLocale.choose("CPU top 3 changes", "CPU 占用前三变化"))
+                .font(.caption.weight(.semibold))
+            if let changes = results.rankingChanges {
+                if changes.entered.isEmpty, changes.left.isEmpty {
+                    comparisonFootnote(ChipBarLocale.choose("Same apps in both periods", "两个时段的前三应用相同"))
+                } else {
+                    HStack(alignment: .top, spacing: 12) {
+                        rankingChanges(ChipBarLocale.choose("Entered top 3", "进入前三"), names: changes.entered,
+                                       icon: "arrow.up.right", tint: .mint)
+                        rankingChanges(ChipBarLocale.choose("Left top 3", "离开前三"), names: changes.left,
+                                       icon: "arrow.down.right", tint: .orange)
+                    }
+                }
+            } else {
+                comparisonFootnote(aVisible && bVisible && !results.overlaps
+                    ? ChipBarLocale.choose("Not enough app samples for both periods", "两个时段的应用采样不足")
+                    : ChipBarLocale.choose("Choose two separate periods to compare rankings", "选择两个独立时段后显示排名变化"))
+            }
+        }
+        .padding(12)
+        .glassTile(radius: 26)
+    }
+
+    private func periodButton(_ slot: PeriodSlot, period: PowerHistoryComparison.Period?, power: Double?,
+                              timeline: TrendTimeWindow) -> some View {
+        let range = period.map { "\(time($0.start))–\(time($0.end))" } ?? ChipBarLocale.choose("Select", "待选择")
+        return Button { editing = slot } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(slot.rawValue).font(.caption.weight(.bold)).foregroundStyle(slot.tint)
+                Text(range).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                Text(watts(power)).font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(7)
+            .background(editing == slot ? slot.tint.opacity(0.12) : Color.primary.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(ChipBarPressStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(editing == slot ? .isSelected : [])
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: shiftPeriod(slot, by: 30, in: timeline)
+            case .decrement: shiftPeriod(slot, by: -30, in: timeline)
+            @unknown default: break
+            }
+        }
+        .onMoveCommand { direction in
+            if direction == .left { shiftPeriod(slot, by: -30, in: timeline) }
+            if direction == .right { shiftPeriod(slot, by: 30, in: timeline) }
+        }
+    }
+
+    private func shiftPeriod(_ slot: PeriodSlot, by seconds: TimeInterval, in timeline: TrendTimeWindow) {
+        let half = PowerHistoryComparison.periodLength / 2
+        let anchor = periods[slot]?.start.addingTimeInterval(half) ?? timeline.midpoint
+        periods[slot] = .init(centeredAt: anchor.addingTimeInterval(seconds), in: timeline)
+        editing = slot
+    }
+
+    private func comparisonHint(a: PowerHistoryComparison.Period?, b: PowerHistoryComparison.Period?,
+                                aVisible: Bool, bVisible: Bool, overlaps: Bool, hasDifference: Bool) -> String {
+        if (a != nil && !aVisible) || (b != nil && !bVisible) {
+            return ChipBarLocale.choose("A period moved out of the visible history. Select it again.", "有时段已滚出 10 分钟历史，请重新选取")
+        }
+        if overlaps { return ChipBarLocale.choose("The periods overlap. Choose another location.", "两个时段有重叠，请移开其中一段") }
+        if a == nil || b == nil {
+            return ChipBarLocale.choose("Click the chart to place period \(editing.rawValue)", "在图上点击以选取时段 \(editing.rawValue)")
+        }
+        if !hasDifference {
+            return ChipBarLocale.choose("Not enough power samples for both periods", "两个时段的功率采样不足")
+        }
+        return ChipBarLocale.choose("Select A or B to move that period", "点选 A 或 B，可在图上移动对应时段")
+    }
+
+    private func comparisonFootnote(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func rankingChanges(_ title: String, names: [String], icon: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Label(title, systemImage: icon).foregroundStyle(tint)
+            if names.isEmpty { Text("—").foregroundStyle(.secondary) }
+            ForEach(Array(names.enumerated()), id: \.offset) { _, name in
+                Text(name).lineLimit(1).truncationMode(.middle).help(name)
+            }
+        }
+        .font(.caption)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func signedWatts(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "—" }
+        return abs(value) < 0.05 ? "0.0 W" : String(format: "%+.1f W", value)
     }
 
     private func eventStrip(_ events: [PowerHistoryEvent]) -> some View {

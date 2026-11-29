@@ -147,7 +147,8 @@ import QuartzCore
             .map { ($0.object as? NSClipView)?.bounds.origin.y }
             .removeDuplicates()
             .sink { [weak self] _ in
-                guard let self, self.openedKind == .power, self.powerViewportTracksScroll else { return }
+                guard let self, self.openedKind?.usesTopAnchoredViewport == true,
+                      self.powerViewportTracksScroll else { return }
                 self.scheduleContentFit()
             }
         // Re-evaluate only horizontal geometry and display bounds, not every
@@ -327,7 +328,7 @@ import QuartzCore
         switch kind {
         case .cluster:
             preferredHeight = ClusterSidecarSizing.windowHeight(content: desiredHeight, available: visible.height)
-        case .power:
+        case .power, .powerHistory:
             preferredHeight = SidePanelPlacement.powerViewportHeight(
                 content: desiredHeight, anchoredTop: requestedTop, visible: visible)
         default:
@@ -386,7 +387,7 @@ import QuartzCore
         } else {
             panel.makeKeyAndOrderFront(nil)
         }
-        if kind == .power { scheduleContentFit() }
+        if kind.usesTopAnchoredViewport { scheduleContentFit() }
     }
 
     private struct RevealPresentation {
@@ -661,14 +662,14 @@ import QuartzCore
             measuredContentHeight = min(10_000, measuredHeight)
         }
         guard let kind = openedKind, kind.fitsContentHeight, panel.isVisible else { return }
-        // Power follows SwiftUI's measured animation; Cluster still fits
+        // Power pages follow SwiftUI's measurement; Cluster still fits
         // after its task disclosures settle. Native navigation takes priority.
         contentFitTask?.cancel()
         let token = transition
         let remaining = max(clusterDisclosureAnimationDeadline, navigationDeadline)
             - ProcessInfo.processInfo.systemUptime
         let delayMilliseconds = remaining > 0
-            ? max(16, Int((remaining * 1000).rounded(.up)) + 16) : (kind == .power ? 0 : 75)
+            ? max(16, Int((remaining * 1000).rounded(.up)) + 16) : (kind.usesTopAnchoredViewport ? 0 : 75)
         contentFitTask = Task { @MainActor [weak self] in
             if delayMilliseconds > 0 {
                 do { try await Task.sleep(for: .milliseconds(delayMilliseconds)) }
