@@ -654,6 +654,26 @@ struct Dashboard: View {
                         menuChoice(.disk)
                         menuSSDTemperatureChoice
                     }
+                    GridRow {
+                        menuChoice(title: ChipBarLocale.choose("CPU pixel background", "CPU 像素背景"),
+                                   icon: "square.grid.3x3.fill",
+                                   enabled: monitor.menuPixelBackgroundEnabled) {
+                            monitor.menuPixelBackgroundEnabled.toggle()
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(ChipBarLocale.choose("Opacity", "不透明度"))
+                                Spacer()
+                                Text(monitor.menuPixelOpacity.formatted(.percent.precision(.fractionLength(0))))
+                                    .monospacedDigit().foregroundStyle(.secondary)
+                            }
+                            .font(.caption)
+                            Slider(value: $monitor.menuPixelOpacity, in: 0...1, step: 0.01)
+                                .accessibilityLabel(ChipBarLocale.choose("CPU background opacity", "CPU 像素背景不透明度"))
+                        }
+                        .disabled(!monitor.menuPixelBackgroundEnabled)
+                        .gridCellColumns(2)
+                    }
                 }
                 if monitor.ssd.menuTemperaturesEnabled && !monitor.ssd.readings.isEmpty {
                     Menu {
@@ -667,22 +687,6 @@ struct Dashboard: View {
                         Label("选择显示温度的 SSD", systemImage: "externaldrive")
                     }
                     .font(.caption)
-                }
-                VStack(alignment: .leading, spacing: 7) {
-                    Toggle(ChipBarLocale.choose("CPU pixel background", "CPU 像素背景"),
-                           isOn: $monitor.menuPixelBackgroundEnabled)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                    HStack {
-                        Text(ChipBarLocale.choose("CPU background opacity", "CPU 像素背景不透明度"))
-                        Spacer()
-                        Text(monitor.menuPixelOpacity.formatted(.percent.precision(.fractionLength(0))))
-                            .monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    .font(.caption)
-                    Slider(value: $monitor.menuPixelOpacity, in: 0...1, step: 0.01)
-                        .accessibilityLabel(ChipBarLocale.choose("CPU background opacity", "CPU 像素背景不透明度"))
-                        .disabled(!monitor.menuPixelBackgroundEnabled)
                 }
                 if monitor.menuItems.contains(.power) {
                     LiquidGlassSegmentedSelector(
@@ -739,69 +743,48 @@ struct Dashboard: View {
 
     private func menuChoice(_ item: MenuContent) -> some View {
         let enabled = monitor.menuItems.contains(item)
-        return Button {
-            withAnimation(ChipBarMotion.optional(ChipBarMotion.selection,
-                                                 reduceMotion: reduceMotion)) {
-                if enabled { monitor.menuItems.remove(item) }
-                else { monitor.menuItems.insert(item) }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: menuIcon(item))
-                    .font(.system(size: 11))
-                    .frame(width: 13)
-                Text(ChipBarLocale.localized(menuTitle(item)))
-                    .font(.system(size: 10, weight: .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-
-            }
-            .frame(maxWidth: .infinity, alignment: .center)
-            .foregroundStyle(enabled ? Color.black : .primary)
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .frame(maxWidth: .infinity)
-            .modifier(MenuChoiceSurface(selected: enabled))
-            .contentShape(Capsule(style: .continuous))
+        return menuChoice(title: ChipBarLocale.localized(menuTitle(item)), icon: menuIcon(item),
+                          enabled: enabled) {
+            if enabled { monitor.menuItems.remove(item) }
+            else { monitor.menuItems.insert(item) }
         }
-        .buttonStyle(ChipBarPressStyle())
         .accessibilityLabel(ChipBarLocale.localized(item.title))
-        .accessibilityValue(enabled ? "已显示" : "未显示")
     }
 
-    /// SSD temperatures have a separate persisted master preference from
-    /// MenuContent. Render it with exactly the same pill as all other menu
-    /// items, without changing per-drive SMART selections.
     private var menuSSDTemperatureChoice: some View {
-        let enabled = monitor.ssd.menuTemperaturesEnabled
-        return Button {
-            withAnimation(ChipBarMotion.optional(ChipBarMotion.selection,
-                                                 reduceMotion: reduceMotion)) {
-                monitor.ssd.setMenuTemperatureVisibility(!enabled)
-            }
+        menuChoice(title: ChipBarLocale.localized("SSD 温度"), icon: "thermometer.medium",
+                   enabled: monitor.ssd.menuTemperaturesEnabled) {
+            monitor.ssd.setMenuTemperatureVisibility(!monitor.ssd.menuTemperaturesEnabled)
+        }
+        .accessibilityLabel("菜单栏 SSD 温度")
+        .accessibilityHint("即使当前没有外置硬盘也能修改此偏好")
+    }
+
+    private func menuChoice(title: String, icon: String, enabled: Bool,
+                            action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(ChipBarMotion.optional(ChipBarMotion.selection, reduceMotion: reduceMotion), action)
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: "thermometer.medium")
+                Image(systemName: icon)
                     .font(.system(size: 11))
                     .frame(width: 13)
-                Text("SSD 温度")
+                    .accessibilityHidden(true)
+                Text(title)
                     .font(.system(size: 10, weight: .medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-
             }
-            .frame(maxWidth: .infinity, alignment: .center)
+            .frame(maxWidth: .infinity)
             .foregroundStyle(enabled ? Color.black : .primary)
             .padding(.horizontal, 10)
             .frame(height: 34)
-            .frame(maxWidth: .infinity)
             .modifier(MenuChoiceSurface(selected: enabled))
             .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(ChipBarPressStyle())
-        .accessibilityLabel("菜单栏 SSD 温度")
         .accessibilityValue(enabled ? "已显示" : "未显示")
-        .accessibilityHint("即使当前没有外置硬盘也能修改此偏好")
+        .accessibilityAddTraits(enabled ? .isSelected : [])
     }
 
     private func menuTitle(_ item: MenuContent) -> String {
