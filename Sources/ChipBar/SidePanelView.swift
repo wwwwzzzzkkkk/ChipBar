@@ -318,6 +318,12 @@ struct DashboardSidePanelView: View {
     }
 
     var body: some View {
+        DashboardGlassContainer { page }
+            .environment(\.sidePanelGlassDepth, true)
+            .environment(\.appearsActive, true)
+    }
+
+    private var page: some View {
         VStack(alignment: .leading, spacing: 10) {
             switch displayedKind {
             case .applications:
@@ -330,12 +336,15 @@ struct DashboardSidePanelView: View {
                         Image(systemName: "xmark")
                             .font(.caption.weight(.semibold))
                             .frame(width: 24, height: 24)
+                            .glassTile(radius: 12, interactive: true)
                     }
                     .accessibilityLabel("关闭侧边卡片")
                 }
                 .frame(height: 28)
                 ApplicationUsageSection(monitor: monitor, state: state,
                                         showsDisclosure: false)
+                    .padding(10)
+                    .glassTile(radius: 20)
             case .power:
                 PowerSupplyDetailView(monitor: monitor,
                                       active: !monitor.paused && !monitor.sleeping,

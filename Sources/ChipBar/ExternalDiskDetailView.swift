@@ -37,7 +37,7 @@ struct ExternalDiskDetailView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(width: 26, height: 29)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+                        .glassTile(radius: 12, interactive: true)
                 }
                 .accessibilityLabel("返回主页面")
                 VStack(alignment: .leading, spacing: 2) {
@@ -53,8 +53,7 @@ struct ExternalDiskDetailView: View {
                     .font(.system(size: 16))
                     .foregroundStyle(teal)
                     .frame(width: 31, height: 31)
-                    .background(teal.opacity(0.12),
-                                in: RoundedRectangle(cornerRadius: 9))
+                    .glassTile(radius: 12, tint: teal.opacity(0.12))
             }
             .frame(height: 42)
 
@@ -126,7 +125,7 @@ struct ExternalDiskDetailView: View {
             .frame(height: 8)
         }
         .padding(12)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 13))
+        .glassTile(radius: 20)
     }
 
     private func metricTile(_ label: String, value: String,
@@ -148,7 +147,7 @@ struct ExternalDiskDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(9)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 11))
+        .glassTile(radius: 14)
     }
 
     private func spaceText(_ bytes: Int64) -> (amount: String, unit: String) {

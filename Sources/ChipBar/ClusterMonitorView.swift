@@ -66,11 +66,13 @@ struct ClusterMonitorPanel: View {
                 Button { cluster.refreshDiscovery() } label: {
                     Image(systemName: "arrow.clockwise")
                         .frame(width: 24, height: 24)
+                        .glassTile(radius: 12, interactive: true)
                 }
                 .accessibilityLabel("重新搜索附近设备")
                 Button(action: close) {
                     Image(systemName: "xmark")
                         .frame(width: 24, height: 24)
+                        .glassTile(radius: 12, interactive: true)
                 }
                 .accessibilityLabel("关闭集群监控")
             }
@@ -119,7 +121,7 @@ struct ClusterMonitorPanel: View {
                 }
                 .padding(11)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+                .glassTile(radius: 14)
             }
 
             ForEach(cluster.peers.filter { peer in
@@ -230,7 +232,7 @@ struct ClusterMonitorPanel: View {
             .font(.caption)
         }
         .padding(12)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+        .glassTile(radius: 16)
     }
 
     private func remoteCard(_ node: ClusterNodeReadout) -> some View {

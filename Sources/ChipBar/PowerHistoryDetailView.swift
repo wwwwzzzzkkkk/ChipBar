@@ -46,11 +46,6 @@ struct PowerHistoryDetailView: View {
     }
 
     var body: some View {
-        DashboardGlassContainer { content }
-            .environment(\.appearsActive, true)
-    }
-
-    private var content: some View {
         let chart = monitor.powerChart.including(power.events)
         let timeline = chart.timeline
         let events = power.events.filter { timeline.fraction(for: $0.date) != nil }
