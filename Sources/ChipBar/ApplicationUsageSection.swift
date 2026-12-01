@@ -16,19 +16,15 @@ struct ApplicationUsageSection: View {
 
     private enum AppAction {
         case options(ExitMenu)
-        case confirmation(ExitConfirmation)
+        case confirmation(ExitMenu, force: Bool)
         case result(String)
     }
 
     private struct ExitMenu {
         let rowID: String
+        let appPath: String
         let target: ApplicationExitTarget
         let snapshot: ActivitySnapshot
-    }
-
-    private struct ExitConfirmation {
-        let target: ApplicationExitTarget
-        let force: Bool
     }
 
     var body: some View {
@@ -51,8 +47,10 @@ struct ApplicationUsageSection: View {
     }
 
     private var activeMenu: ExitMenu? {
-        if case .options(let menu) = appAction { return menu }
-        return nil
+        switch appAction {
+        case .options(let menu), .confirmation(let menu, _): return menu
+        default: return nil
+        }
     }
 
     private var rankingCard: some View {
@@ -72,7 +70,7 @@ struct ApplicationUsageSection: View {
                         .asymmetric(insertion: .opacity.combined(with: .offset(y: -8)),
                                     removal: .opacity))
             }
-            .frame(height: 84 + 56 * state.applicationsExpansion, alignment: .topLeading)
+            .frame(height: 84 + (showsDisclosure ? 56 * state.applicationsExpansion : 0), alignment: .topLeading)
             .clipped()
             .animation(ChipBarMotion.optional(SidePanelNavigationMotion.animation(opening: true),
                                               reduceMotion: reduceMotion), value: state.applicationMetric)
@@ -81,7 +79,9 @@ struct ApplicationUsageSection: View {
             if !monitor.paused, !monitor.sleeping, let snapshot = activeMenu?.snapshot ?? activity.snapshot,
                state.applicationMetric != .gpu || snapshot.gpuSampled {
                 let date = Date().addingTimeInterval(snapshot.sampledAt - ProcessInfo.processInfo.systemUptime)
-                Text(ChipBarLocale.choose("Updated", "更新于") + " " + date.formatted(.dateTime.hour().minute().second()))
+                let caption = activeMenu == nil ? ChipBarLocale.choose("Updated", "更新于")
+                    : ChipBarLocale.choose("Selected sample", "选中时的读数")
+                Text(caption + " " + date.formatted(.dateTime.hour().minute().second()))
                     .font(.caption2)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -128,10 +128,19 @@ struct ApplicationUsageSection: View {
                             Spacer(minLength: 5)
                             Text(formatted(row, metric: metric))
                                 .monospacedDigit()
+                                .fontWeight(.semibold)
+                                .fixedSize()
                                 .foregroundStyle(.primary)
                         }
                         .font(.caption)
+                        .padding(.horizontal, 4)
                         .frame(height: 28)
+                        .background {
+                            if activeMenu?.rowID == row.id {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.accentColor.opacity(0.13))
+                            }
+                        }
                         .opacity(index < 3 ? 1 : state.applicationsExpansion)
                         .accessibilityElement(children: .contain)
                         .accessibilityHidden(!state.showApplications && index >= 3)
@@ -157,13 +166,12 @@ struct ApplicationUsageSection: View {
                         dismissActions()
                     } else {
                         withAnimation(actionAnimation(opening: true)) {
-                            appAction = .options(ExitMenu(rowID: row.id, target: target, snapshot: snapshot))
+                            appAction = .options(ExitMenu(rowID: row.id, appPath: path, target: target, snapshot: snapshot))
                         }
                     }
                 } label: {
                     icon.frame(width: 24, height: 26)
-                        .background(selected ? Color.primary.opacity(0.14) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(ChipBarPressStyle())
                 .accessibilityLabel(ChipBarLocale.choose("Actions for \(row.name)", "\(row.name) 的操作"))
@@ -189,31 +197,40 @@ struct ApplicationUsageSection: View {
 
     @ViewBuilder private func actionCard(_ action: AppAction) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            switch action {
-            case .options(let menu):
-                HStack {
+            if let menu = activeMenu {
+                HStack(spacing: 7) {
+                    Image(nsImage: ApplicationIconCache.icon(for: menu.appPath))
+                        .resizable().interpolation(.high)
+                        .frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
                     Text(menu.target.name)
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(menu.target.name)
-                    Spacer()
-                    Button(action: dismissActions) {
-                        Image(systemName: "xmark")
-                            .font(.caption2.weight(.semibold))
-                            .frame(width: 22, height: 20)
+                    Spacer(minLength: 4)
+                    if case .options = action {
+                        Button(action: dismissActions) {
+                            Image(systemName: "xmark")
+                                .font(.caption2.weight(.semibold))
+                                .frame(width: 24, height: 24)
+                                .background(.quaternary, in: Circle())
+                        }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityLabel(ChipBarLocale.choose("Close app actions", "关闭应用操作"))
                     }
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel(ChipBarLocale.choose("Close app actions", "关闭应用操作"))
                 }
+            }
+            switch action {
+            case .options(let menu):
                 HStack(spacing: 8) {
                     actionRow(ChipBarLocale.choose("Quit…", "退出…"), icon: "xmark.circle",
                               menu: menu, force: false)
                     actionRow(ChipBarLocale.choose("Force Quit…", "强制退出…"), icon: "exclamationmark.circle",
                               menu: menu, force: true)
                 }
-            case .confirmation(let request):
-                exitConfirmation(request)
+            case .confirmation(let menu, let force):
+                exitConfirmation(menu, force: force)
             case .result(let message):
                 Text(message).font(.caption).fixedSize(horizontal: false, vertical: true)
                 Button(ChipBarLocale.choose("Done", "完成"), action: dismissActions)
@@ -229,7 +246,7 @@ struct ApplicationUsageSection: View {
     private func actionRow(_ title: String, icon: String, menu: ExitMenu, force: Bool) -> some View {
         Button(role: force ? .destructive : nil) {
             withAnimation(actionAnimation(opening: true)) {
-                appAction = .confirmation(ExitConfirmation(target: menu.target, force: force))
+                appAction = .confirmation(menu, force: force)
             }
         } label: {
             Label(title, systemImage: icon)
@@ -242,14 +259,11 @@ struct ApplicationUsageSection: View {
         .buttonStyle(ChipBarPressStyle())
     }
 
-    private func exitConfirmation(_ request: ExitConfirmation) -> some View {
-        let action = request.force ? ChipBarLocale.choose("Force Quit", "强制退出")
+    private func exitConfirmation(_ menu: ExitMenu, force: Bool) -> some View {
+        let action = force ? ChipBarLocale.choose("Force Quit", "强制退出")
             : ChipBarLocale.choose("Quit", "退出")
         return VStack(alignment: .leading, spacing: 8) {
-            Text("\(action) \(request.target.name)？")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(2)
-            Text(request.force ? ChipBarLocale.choose("Unsaved work in this app may be lost.",
+            Text(force ? ChipBarLocale.choose("Unsaved work in this app may be lost.",
                                                      "此应用中未保存的内容可能丢失。")
                  : ChipBarLocale.choose("The app can ask you to save before quitting.",
                                         "应用可以在退出前提示你保存。"))
@@ -259,8 +273,8 @@ struct ApplicationUsageSection: View {
                 Spacer()
                 Button(ChipBarLocale.choose("Cancel", "取消"), role: .cancel, action: dismissActions)
                     .keyboardShortcut(.cancelAction)
-                Button(action, role: request.force ? .destructive : nil) {
-                    appAction = .result(request.target.requestExit(force: request.force))
+                Button(action, role: force ? .destructive : nil) {
+                    appAction = .result(menu.target.requestExit(force: force))
                 }
             }
             .buttonStyle(.bordered)
