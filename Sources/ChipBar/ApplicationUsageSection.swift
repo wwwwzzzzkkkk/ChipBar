@@ -6,23 +6,19 @@ enum ApplicationResource: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-private struct ApplicationIconAnchors: PreferenceKey {
-    static let defaultValue: [String: Anchor<CGRect>] = [:]
-
-    static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
-        value.merge(nextValue()) { _, newest in newest }
-    }
-}
-
 struct ApplicationUsageSection: View {
     @ObservedObject var monitor: Monitor
     @ObservedObject var state: DashboardState
     var showsDisclosure = true
     @StateObject private var activity = ApplicationActivityModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var actions: ExitMenu?
-    @State private var pendingExit: ExitConfirmation?
-    @State private var exitMessage: String?
+    @State private var appAction: AppAction?
+
+    private enum AppAction {
+        case options(ExitMenu)
+        case confirmation(ExitConfirmation)
+        case result(String)
+    }
 
     private struct ExitMenu {
         let rowID: String
@@ -36,59 +32,11 @@ struct ApplicationUsageSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if showsDisclosure {
-                if #available(macOS 14.0, *) {
-                    disclosureButton.focusEffectDisabled()
-                } else {
-                    disclosureButton
-                }
-            }
-            ApplicationMetricSelector(selection: $state.applicationMetric)
-            // Keep the ranking viewport and selector anchored while
-            // replacing the displayed metric.
-            ZStack(alignment: .topLeading) {
-                if let pendingExit {
-                    exitConfirmation(pendingExit)
-                } else if let exitMessage {
-                    VStack(spacing: 10) {
-                        Text(exitMessage).font(.caption).multilineTextAlignment(.center)
-                        Button(ChipBarLocale.choose("Back to ranking", "返回列表")) { self.exitMessage = nil }
-                            .buttonStyle(.bordered)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ranking(for: state.applicationMetric)
-                        .id(state.applicationMetric)
-                        .transition(reduceMotion ? .opacity :
-                            .asymmetric(
-                                insertion: .opacity.combined(with: .offset(y: -8)),
-                                removal: .opacity))
-                }
-            }
-            .frame(height: 84 + 56 * state.applicationsExpansion, alignment: .topLeading)
-            .clipped()
-            .animation(ChipBarMotion.optional(SidePanelNavigationMotion.animation(opening: true),
-                                              reduceMotion: reduceMotion), value: state.applicationMetric)
-            // Keep the ranking scannable. Advanced measurement caveats
-            // remain available on hover and to assistive technologies.
-            .help(explanation)
-            .accessibilityHint(explanation)
-            if !monitor.paused, !monitor.sleeping, let snapshot = actions?.snapshot ?? activity.snapshot,
-               state.applicationMetric != .gpu || snapshot.gpuSampled {
-                let date = Date().addingTimeInterval(snapshot.sampledAt - ProcessInfo.processInfo.systemUptime)
-                Text(ChipBarLocale.choose("Updated", "更新于") + " " + date.formatted(.dateTime.hour().minute().second()))
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-        .overlayPreferenceValue(ApplicationIconAnchors.self) { anchors in
-            GeometryReader { geometry in
-                if let actions, let anchor = anchors[actions.rowID] {
-                    actionOverlay(actions, icon: geometry[anchor], size: geometry.size)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            rankingCard
+            if let appAction {
+                actionCard(appAction)
+                    .transition(reduceMotion ? .opacity : .offset(y: -4).combined(with: .opacity))
             }
         }
         .onChange(of: state.applicationMetric) { _ in dismissActions() }
@@ -100,6 +48,48 @@ struct ApplicationUsageSection: View {
             await activity.watch(interval: monitor.interval,
                                  includeGPU: state.applicationMetric == .gpu)
         }
+    }
+
+    private var activeMenu: ExitMenu? {
+        if case .options(let menu) = appAction { return menu }
+        return nil
+    }
+
+    private var rankingCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if showsDisclosure {
+                if #available(macOS 14.0, *) {
+                    disclosureButton.focusEffectDisabled()
+                } else {
+                    disclosureButton
+                }
+            }
+            ApplicationMetricSelector(selection: $state.applicationMetric)
+            ZStack(alignment: .topLeading) {
+                ranking(for: state.applicationMetric)
+                    .id(state.applicationMetric)
+                    .transition(reduceMotion ? .opacity :
+                        .asymmetric(insertion: .opacity.combined(with: .offset(y: -8)),
+                                    removal: .opacity))
+            }
+            .frame(height: 84 + 56 * state.applicationsExpansion, alignment: .topLeading)
+            .clipped()
+            .animation(ChipBarMotion.optional(SidePanelNavigationMotion.animation(opening: true),
+                                              reduceMotion: reduceMotion), value: state.applicationMetric)
+            .help(explanation)
+            .accessibilityHint(explanation)
+            if !monitor.paused, !monitor.sleeping, let snapshot = activeMenu?.snapshot ?? activity.snapshot,
+               state.applicationMetric != .gpu || snapshot.gpuSampled {
+                let date = Date().addingTimeInterval(snapshot.sampledAt - ProcessInfo.processInfo.systemUptime)
+                Text(ChipBarLocale.choose("Updated", "更新于") + " " + date.formatted(.dateTime.hour().minute().second()))
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .padding(10)
+        .glassTile(radius: 20)
     }
 
     private var disclosureButton: some View {
@@ -122,7 +112,7 @@ struct ApplicationUsageSection: View {
     @ViewBuilder private func ranking(for metric: ApplicationResource) -> some View {
         if monitor.paused || monitor.sleeping {
             message("应用占用采样已暂停", symbol: "pause.circle")
-        } else if let snapshot = actions?.snapshot ?? activity.snapshot, metric != .gpu || snapshot.gpuSampled {
+        } else if let snapshot = activeMenu?.snapshot ?? activity.snapshot, metric != .gpu || snapshot.gpuSampled {
             let rows = rankedRows(snapshot, metric: metric)
             if !rows.isEmpty {
                 VStack(spacing: 0) {
@@ -161,17 +151,24 @@ struct ApplicationUsageSection: View {
                 .resizable().interpolation(.high)
                 .frame(width: 17, height: 17)
             if let target = ApplicationExitTarget.running(at: path, named: row.name) {
+                let selected = activeMenu?.rowID == row.id
                 Button {
-                    withAnimation(actionAnimation(opening: true)) {
-                        actions = ExitMenu(rowID: row.id, target: target, snapshot: snapshot)
+                    if selected {
+                        dismissActions()
+                    } else {
+                        withAnimation(actionAnimation(opening: true)) {
+                            appAction = .options(ExitMenu(rowID: row.id, target: target, snapshot: snapshot))
+                        }
                     }
                 } label: {
                     icon.frame(width: 24, height: 26)
+                        .background(selected ? Color.primary.opacity(0.14) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(ChipBarPressStyle())
                 .accessibilityLabel(ChipBarLocale.choose("Actions for \(row.name)", "\(row.name) 的操作"))
                 .help(ChipBarLocale.choose("Show quit options", "显示退出选项"))
-                .anchorPreference(key: ApplicationIconAnchors.self, value: .bounds) { [row.id: $0] }
+                .accessibilityAddTraits(selected ? .isSelected : [])
             } else {
                 icon.frame(width: 24).accessibilityHidden(true)
             }
@@ -187,48 +184,60 @@ struct ApplicationUsageSection: View {
     }
 
     private func dismissActions() {
-        withAnimation(actionAnimation(opening: false)) { actions = nil }
+        withAnimation(actionAnimation(opening: false)) { appAction = nil }
     }
 
-    private func actionOverlay(_ menu: ExitMenu, icon: CGRect, size: CGSize) -> some View {
-        let width: CGFloat = 152
-        let height: CGFloat = 67
-        let below = icon.maxY + height + 4 <= size.height
-        let x = min(icon.minX, max(0, size.width - width))
-        let y = below ? icon.maxY + 3 : max(0, icon.minY - height - 3)
-        return ZStack(alignment: .topLeading) {
-            Button(action: dismissActions) {
-                Color.clear.contentShape(Rectangle())
+    @ViewBuilder private func actionCard(_ action: AppAction) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch action {
+            case .options(let menu):
+                HStack {
+                    Text(menu.target.name)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(menu.target.name)
+                    Spacer()
+                    Button(action: dismissActions) {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.semibold))
+                            .frame(width: 22, height: 20)
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel(ChipBarLocale.choose("Close app actions", "关闭应用操作"))
+                }
+                HStack(spacing: 8) {
+                    actionRow(ChipBarLocale.choose("Quit…", "退出…"), icon: "xmark.circle",
+                              menu: menu, force: false)
+                    actionRow(ChipBarLocale.choose("Force Quit…", "强制退出…"), icon: "exclamationmark.circle",
+                              menu: menu, force: true)
+                }
+            case .confirmation(let request):
+                exitConfirmation(request)
+            case .result(let message):
+                Text(message).font(.caption).fixedSize(horizontal: false, vertical: true)
+                Button(ChipBarLocale.choose("Done", "完成"), action: dismissActions)
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
             }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.cancelAction)
-            .accessibilityLabel(ChipBarLocale.choose("Close app actions", "关闭应用操作"))
-
-            VStack(spacing: 0) {
-                actionRow(ChipBarLocale.choose("Quit…", "退出…"), icon: "xmark.circle",
-                          menu: menu, force: false)
-                Divider().padding(.horizontal, 8)
-                actionRow(ChipBarLocale.choose("Force Quit…", "强制退出…"), icon: "exclamationmark.circle",
-                          menu: menu, force: true)
-            }
-            .padding(5)
-            .frame(width: width, height: height)
-            .glassTile(radius: 13)
-            .offset(x: x, y: y)
         }
-        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: below ? -5 : 5)))
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassTile(radius: 16)
     }
 
     private func actionRow(_ title: String, icon: String, menu: ExitMenu, force: Bool) -> some View {
         Button(role: force ? .destructive : nil) {
-            dismissActions()
-            pendingExit = ExitConfirmation(target: menu.target, force: force)
+            withAnimation(actionAnimation(opening: true)) {
+                appAction = .confirmation(ExitConfirmation(target: menu.target, force: force))
+            }
         } label: {
             Label(title, systemImage: icon)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(force ? Color.red : Color.primary)
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .padding(.horizontal, 8)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(ChipBarPressStyle())
     }
@@ -245,19 +254,17 @@ struct ApplicationUsageSection: View {
                  : ChipBarLocale.choose("The app can ask you to save before quitting.",
                                         "应用可以在退出前提示你保存。"))
                 .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Spacer()
-                Button(ChipBarLocale.choose("Cancel", "取消"), role: .cancel) { pendingExit = nil }
+                Button(ChipBarLocale.choose("Cancel", "取消"), role: .cancel, action: dismissActions)
                     .keyboardShortcut(.cancelAction)
                 Button(action, role: request.force ? .destructive : nil) {
-                    exitMessage = request.target.requestExit(force: request.force)
-                    pendingExit = nil
+                    appAction = .result(request.target.requestExit(force: request.force))
                 }
             }
             .buttonStyle(.bordered)
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
     private func rankedRows(_ snapshot: ActivitySnapshot, metric: ApplicationResource) -> [ApplicationActivityRow] {

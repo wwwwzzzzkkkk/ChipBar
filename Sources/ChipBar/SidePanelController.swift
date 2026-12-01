@@ -328,7 +328,7 @@ import QuartzCore
         switch kind {
         case .cluster:
             preferredHeight = ClusterSidecarSizing.windowHeight(content: desiredHeight, available: visible.height)
-        case .power, .powerHistory:
+        case .applications, .power, .powerHistory:
             preferredHeight = SidePanelPlacement.powerViewportHeight(
                 content: desiredHeight, anchoredTop: requestedTop, visible: visible)
         default:
@@ -662,7 +662,7 @@ import QuartzCore
             measuredContentHeight = min(10_000, measuredHeight)
         }
         guard let kind = openedKind, kind.fitsContentHeight, panel.isVisible else { return }
-        // Power pages follow SwiftUI's measurement; Cluster still fits
+        // Top-anchored pages follow SwiftUI's measurement; Cluster still fits
         // after its task disclosures settle. Native navigation takes priority.
         contentFitTask?.cancel()
         let token = transition

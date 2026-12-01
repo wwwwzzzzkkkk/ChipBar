@@ -8,7 +8,7 @@ enum DashboardSidePanelKind: String, Equatable {
     case powerHistory
 
     var fitsContentHeight: Bool { usesTopAnchoredViewport || self == .cluster }
-    var usesTopAnchoredViewport: Bool { self == .power || self == .powerHistory }
+    var usesTopAnchoredViewport: Bool { self == .power || self == .powerHistory || self == .applications }
 }
 
 /// Shared native-window sizing for each independent tile page.
@@ -343,8 +343,6 @@ struct DashboardSidePanelView: View {
                 .frame(height: 28)
                 ApplicationUsageSection(monitor: monitor, state: state,
                                         showsDisclosure: false)
-                    .padding(10)
-                    .glassTile(radius: 20)
             case .power:
                 PowerSupplyDetailView(monitor: monitor,
                                       active: !monitor.paused && !monitor.sleeping,
