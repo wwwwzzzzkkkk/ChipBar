@@ -296,10 +296,7 @@ import QuartzCore
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let anchoredSwitch = switchingInPlace && revealOriginOnScreen != nil
-            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if anchoredSwitch { clearOutgoingPages() }
-        let crossfading = switchingInPlace && !wasRelocating && !anchoredSwitch
+        let crossfading = switchingInPlace && !wasRelocating
         let previousPage = crossfading && interrupted.opacity > 0.015 ? keepOutgoingPage(on: hint.side) : nil
         host.setFrameSize(NSSize(width: width, height: SidePanelLayout.height(for: kind)))
         host.rootView = AnyView(DashboardSidePanelView(
@@ -321,7 +318,7 @@ import QuartzCore
         } else {
             desiredHeight = SidePanelLayout.height(for: kind)
         }
-        let requestedTop = crossfading ? panel.frame.maxY : parent.frame.maxY
+        let requestedTop = switchingInPlace ? panel.frame.maxY : parent.frame.maxY
         let preferredHeight: CGFloat
         switch kind {
         case .cluster:
@@ -347,7 +344,7 @@ import QuartzCore
         openedOnRight = openRight
         if kind.fitsContentHeight { contentAnchoredTop = target.maxY }
 
-        let arriving = !wasVisible || expandAtDestination || anchoredSwitch
+        let arriving = !wasVisible || expandAtDestination
         let resuming = !arriving && (priorKind == nil || wasRelocating || interrupted.fraction < 1)
         let needsFrameCommit = SidePanelNavigationMotion.needsFrameCommit(from: panel.frame, to: target)
         let animatedResize = crossfading && needsFrameCommit
@@ -619,6 +616,15 @@ import QuartzCore
             slide.fromValue = shift
             slide.toValue = 0
             incoming.append(slide)
+            if let source = revealOriginOnScreen {
+                // Once docked, move the incoming page gently toward its final
+                // position without collapsing the glass window between taps.
+                let drift = CABasicAnimation(keyPath: "transform.translation.y")
+                let towardTile = min(12, max(-12, (source - panel.frame.midY) * 0.08))
+                drift.fromValue = scrollView.contentView.isFlipped ? -towardTile : towardTile
+                drift.toValue = 0
+                incoming.append(drift)
+            }
         }
         content.add(revealGroup(incoming, duration: duration, easing: easing), forKey: pageMotionKey)
         pageCleanupTask?.cancel()
