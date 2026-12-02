@@ -66,7 +66,13 @@ extension MenuController {
         if index > 0 { precondition(sidePanelController?.isVisible == true) }
         dashboardState.sidePanel = kind
         precondition(sidePanelController?.isVisible == true)
-        print("SOURCE", kind, dashboardState.sidePanelSourceY(for: kind, in: panel) as Any)
+        guard let power = dashboardState.sidePanelSourceY(for: .power, in: panel),
+              let apps = dashboardState.sidePanelSourceY(for: .applications, in: panel),
+              abs(power - apps) > 10 else { fatalError("Source cards must occupy distinct rows") }
+        print("SOURCE power", power, "applications", apps)
+        if let sidecar = sidePanelController {
+            precondition(abs((sidecar.testOrigin ?? -99999) - (kind == .power ? power : apps)) < 1)
+        }
     }
     var soakMounted: Bool { dashboardMounted }
     var soakVisible: Bool { panel.isVisible }
@@ -76,6 +82,8 @@ extension MenuController {
     }
 }
 ''')
+        with (folder / 'SidePanelController.swift').open('a') as stream:
+            stream.write('\nextension ChipBarSidePanelController { var testOrigin: CGFloat? { revealOriginOnScreen } }\n')
         helper = folder / 'fixture-macmon'
         fixture = root / 'Tests/ChipBarCoreTests/Fixtures/m1-pro.json'
         helper.write_text('#!/usr/bin/python3\n' + f'''
@@ -100,6 +108,7 @@ import SwiftUI
     @MainActor static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        UserDefaults.standard.register(defaults: [DashboardTileLayoutModel.orderKey: ["powerSupply", "applications", "cluster", "powerTrend"]])
         let monitor = Monitor()
         let controller = MenuController(monitor: monitor)
         let duration = Int(CommandLine.arguments[1])!
@@ -175,7 +184,7 @@ import SwiftUI
                     }
                     let data = try! JSONSerialization.data(withJSONObject: records, options: [.prettyPrinted, .sortedKeys])
                     try! data.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
-                    let success = monitor.connected && monitor.history.count > 0
+                    let success = exerciseSidecards ? (switchIndex >= 12 && !transitionGaps.isEmpty) : (monitor.connected && monitor.history.count > 0)
                     monitor.stop(forQuit: true)
                     exit(success ? 0 : 1)
                 }
