@@ -174,8 +174,8 @@ enum SidePanelNavigationMotion {
                             originY: CGFloat?) -> RevealShape {
         let height = viewport.height
         let seedHeight = min(86, height * 0.42)
-        let lower = max(height * 0.18, seedHeight / 2)
-        let upper = min(height * 0.82, height - seedHeight / 2)
+        let lower = seedHeight / 2
+        let upper = height - lower
         let seedCenter = min(upper, max(lower, originY ?? height * 0.73))
         return RevealShape(
             size: CGSize(width: viewport.width * fraction,
