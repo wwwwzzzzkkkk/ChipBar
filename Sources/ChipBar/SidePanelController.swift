@@ -176,13 +176,8 @@ import QuartzCore
     }
 
     func show(_ kind: DashboardSidePanelKind, beside parent: NSWindow) {
-        if !panel.isVisible {
-            let event = NSApp.currentEvent
-            revealOriginOnScreen = nil
-            if let event, event.window === parent,
-               event.type == .leftMouseUp || event.type == .leftMouseDown {
-                revealOriginOnScreen = parent.convertPoint(toScreen: event.locationInWindow).y
-            }
+        if !panel.isVisible || openedKind != kind {
+            revealOriginOnScreen = state.sidePanelSourceY(for: kind, in: parent)
         }
         present(kind, beside: parent, unfolding: false)
     }
@@ -301,7 +296,10 @@ import QuartzCore
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let crossfading = switchingInPlace && !wasRelocating
+        let anchoredSwitch = switchingInPlace && revealOriginOnScreen != nil
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if anchoredSwitch { clearOutgoingPages() }
+        let crossfading = switchingInPlace && !wasRelocating && !anchoredSwitch
         let previousPage = crossfading && interrupted.opacity > 0.015 ? keepOutgoingPage(on: hint.side) : nil
         host.setFrameSize(NSSize(width: width, height: SidePanelLayout.height(for: kind)))
         host.rootView = AnyView(DashboardSidePanelView(
@@ -323,7 +321,7 @@ import QuartzCore
         } else {
             desiredHeight = SidePanelLayout.height(for: kind)
         }
-        let requestedTop = switchingInPlace ? panel.frame.maxY : parent.frame.maxY
+        let requestedTop = crossfading ? panel.frame.maxY : parent.frame.maxY
         let preferredHeight: CGFloat
         switch kind {
         case .cluster:
@@ -349,13 +347,24 @@ import QuartzCore
         openedOnRight = openRight
         if kind.fitsContentHeight { contentAnchoredTop = target.maxY }
 
-        let arriving = !wasVisible || expandAtDestination
+        let arriving = !wasVisible || expandAtDestination || anchoredSwitch
         let resuming = !arriving && (priorKind == nil || wasRelocating || interrupted.fraction < 1)
         let needsFrameCommit = SidePanelNavigationMotion.needsFrameCommit(from: panel.frame, to: target)
         let animatedResize = crossfading && needsFrameCommit
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if needsFrameCommit && !animatedResize {
-            panel.setFrame(target, display: false)
+        var initialFrame = target
+        if arriving, let sourceY = revealOriginOnScreen,
+           !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            // A short sidecar may dock entirely above its tile. Move the opening
+            // window just far enough for its mask to reach that screen coordinate.
+            let seed = SidePanelNavigationMotion.revealShape(at: 0, in: target.size,
+                                                             originY: sourceY - target.minY)
+            let lowest = visible.minY + SidePanelPlacement.edgeInset
+            let highest = visible.maxY - SidePanelPlacement.edgeInset - target.height
+            initialFrame.origin.y = max(lowest, min(highest, sourceY - seed.centerY))
+        }
+        if !animatedResize && SidePanelNavigationMotion.needsFrameCommit(from: panel.frame, to: initialFrame) {
+            panel.setFrame(initialFrame, display: false)
         }
         panel.alphaValue = 1
         scrollClusterToTop()
@@ -366,6 +375,9 @@ import QuartzCore
             revealDuration = animateReveal(from: arriving ? .closed : interrupted,
                                            opening: true, side: placement.side,
                                            animateContent: !crossfading)
+        }
+        if arriving, initialFrame != target {
+            resizeForPageTransition(to: target, after: 0, duration: max(0.001, revealDuration))
         }
         if crossfading {
             let pageDuration = animatePageFromSeam(placement.side, previousPage: previousPage,
@@ -562,7 +574,8 @@ import QuartzCore
         outgoingPages.removeAll()
     }
 
-    private func resizeForPageTransition(to target: CGRect, after delay: TimeInterval) {
+    private func resizeForPageTransition(to target: CGRect, after delay: TimeInterval,
+                                         duration: TimeInterval = SidePanelNavigationMotion.pageDuration) {
         let start = panel.frame
         pageResizeTask = Task { @MainActor [weak self] in
             if delay > 0 {
@@ -573,7 +586,7 @@ import QuartzCore
             while !Task.isCancelled {
                 guard let self else { return }
                 let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
-                let progress = min(1, elapsed / SidePanelNavigationMotion.pageDuration)
+                let progress = min(1, elapsed / duration)
                 let frame = SidePanelNavigationMotion.interpolatedFrame(from: start, to: target, progress: progress)
                 self.panel.setFrame(frame, display: false)
                 if progress == 1 {
