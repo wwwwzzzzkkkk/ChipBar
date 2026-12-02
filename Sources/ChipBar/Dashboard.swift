@@ -52,32 +52,7 @@ enum DashboardMotion {
     static let popoverExit = 0.25
 }
 
-private struct SourceFramesKey: PreferenceKey {
-    static let defaultValue: [DashboardTile: CGRect] = [:]
-    static func reduce(value: inout [DashboardTile: CGRect], nextValue: () -> [DashboardTile: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
-    }
-}
-
 final class DashboardState: ObservableObject {
-    weak var sourceHost: NSView?
-    var sourceFrames: [DashboardTile: CGRect] = [:]
-
-    @MainActor func sidePanelSourceY(for kind: DashboardSidePanelKind, in window: NSWindow) -> CGFloat? {
-        let tile: DashboardTile
-        switch kind {
-        case .power: tile = .powerSupply
-        case .applications: tile = .applications
-        case .externalDisk: tile = .storage
-        case .cluster: tile = .cluster
-        case .powerHistory: tile = .powerTrend
-        }
-        guard let host = sourceHost, host.window === window, var rect = sourceFrames[tile] else { return nil }
-        if !host.isFlipped { rect.origin.y = host.bounds.maxY - rect.maxY }
-        let visible = rect.intersection(host.visibleRect)
-        guard !visible.isEmpty else { return nil }
-        return window.convertToScreen(host.convert(visible, to: nil)).midY
-    }
     @Published var sidePanel: DashboardSidePanelKind? = nil
     @Published var compactHome = false
     @Published var selectedExternalVolumeID: String? = nil
@@ -178,8 +153,6 @@ struct Dashboard: View {
         .frame(width: DashboardLayout.width, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .coordinateSpace(name: "chipbar.dashboardHost")
-        .onPreferenceChange(SourceFramesKey.self) { state.sourceFrames = $0 }
         .buttonStyle(ChipBarPressStyle())
         // One navigation state and one animation transaction: having a second
         // animation for the old System page could briefly restyle the material
@@ -273,8 +246,6 @@ struct Dashboard: View {
                                 Color.clear.preference(
                                     key: ChipBarTileFramePreference.self,
                                     value: [tile: proxy.frame(in: .named("chipbar.tileMosaic"))])
-                                    .preference(key: SourceFramesKey.self,
-                                                value: [tile: proxy.frame(in: .named("chipbar.dashboardHost"))])
                             }
                         }
                         // One uninterrupted gesture controls press, pickup,
