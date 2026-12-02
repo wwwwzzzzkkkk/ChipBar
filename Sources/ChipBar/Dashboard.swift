@@ -52,25 +52,31 @@ enum DashboardMotion {
     static let popoverExit = 0.25
 }
 
-/// Read the tile's live, clipped position at navigation time, including after scrolling or reordering.
-private struct SidePanelSource: NSViewRepresentable {
-    let kind: DashboardSidePanelKind
-    let state: DashboardState
-
-    func makeNSView(context: Context) -> NSView { NSView() }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        state.sidePanelSources.setObject(view, forKey: kind.rawValue as NSString)
+private struct SourceFramesKey: PreferenceKey {
+    static let defaultValue: [DashboardTile: CGRect] = [:]
+    static func reduce(value: inout [DashboardTile: CGRect], nextValue: () -> [DashboardTile: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
 final class DashboardState: ObservableObject {
-    let sidePanelSources = NSMapTable<NSString, NSView>.strongToWeakObjects()
+    weak var sourceHost: NSView?
+    var sourceFrames: [DashboardTile: CGRect] = [:]
 
     @MainActor func sidePanelSourceY(for kind: DashboardSidePanelKind, in window: NSWindow) -> CGFloat? {
-        guard let view = sidePanelSources.object(forKey: kind.rawValue as NSString),
-              view.window === window, !view.visibleRect.isEmpty else { return nil }
-        return window.convertToScreen(view.convert(view.visibleRect, to: nil)).midY
+        let tile: DashboardTile
+        switch kind {
+        case .power: tile = .powerSupply
+        case .applications: tile = .applications
+        case .externalDisk: tile = .storage
+        case .cluster: tile = .cluster
+        case .powerHistory: tile = .powerTrend
+        }
+        guard let host = sourceHost, host.window === window, var rect = sourceFrames[tile] else { return nil }
+        if !host.isFlipped { rect.origin.y = host.bounds.maxY - rect.maxY }
+        let visible = rect.intersection(host.visibleRect)
+        guard !visible.isEmpty else { return nil }
+        return window.convertToScreen(host.convert(visible, to: nil)).midY
     }
     @Published var sidePanel: DashboardSidePanelKind? = nil
     @Published var compactHome = false
@@ -172,6 +178,8 @@ struct Dashboard: View {
         .frame(width: DashboardLayout.width, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxHeight: .infinity, alignment: .topLeading)
+        .coordinateSpace(name: "chipbar.dashboardHost")
+        .onPreferenceChange(SourceFramesKey.self) { state.sourceFrames = $0 }
         .buttonStyle(ChipBarPressStyle())
         // One navigation state and one animation transaction: having a second
         // animation for the old System page could briefly restyle the material
@@ -265,6 +273,8 @@ struct Dashboard: View {
                                 Color.clear.preference(
                                     key: ChipBarTileFramePreference.self,
                                     value: [tile: proxy.frame(in: .named("chipbar.tileMosaic"))])
+                                    .preference(key: SourceFramesKey.self,
+                                                value: [tile: proxy.frame(in: .named("chipbar.dashboardHost"))])
                             }
                         }
                         // One uninterrupted gesture controls press, pickup,
@@ -308,7 +318,6 @@ struct Dashboard: View {
         switch tile {
         case .powerTrend:
             hero
-                .background(SidePanelSource(kind: .powerHistory, state: state).allowsHitTesting(false))
         case .cpu:
             DashboardRunway(
                 title: "CPU", percentage: monitor.connected ? monitor.sample?.cpuUtilization : nil,
@@ -340,23 +349,19 @@ struct Dashboard: View {
             DashboardANEStrip(power: monitor.sample?.ane, connected: monitor.connected)
         case .storage:
             StorageCapacitySection(state: state)
-                .background(SidePanelSource(kind: .externalDisk, state: state).allowsHitTesting(false))
         case .powerSupply:
             PowerOverviewHomeTile(reading: powerReading.reading,
                                   selected: state.sidePanel == .power) {
                 guard !tileLayout.editing else { return }
                 state.sidePanel = state.sidePanel == .power ? nil : .power
             }
-                .background(SidePanelSource(kind: .power, state: state).allowsHitTesting(false))
         case .applications:
             sidePanelEntry("应用占用", icon: "square.stack.3d.up", kind: .applications)
-                .background(SidePanelSource(kind: .applications, state: state).allowsHitTesting(false))
         case .cluster:
             ClusterOverviewTile(selected: state.sidePanel == .cluster) {
                 guard !tileLayout.editing else { return }
                 state.sidePanel = state.sidePanel == .cluster ? nil : .cluster
             }
-                .background(SidePanelSource(kind: .cluster, state: state).allowsHitTesting(false))
         }
     }
 
