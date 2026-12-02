@@ -61,7 +61,12 @@ extension MenuController {
     func soakClose() { hidePanel(animated: false) }
     func soakSwitchSidecar(_ index: Int) {
         guard panel.isVisible else { return }
-        dashboardState.sidePanel = index.isMultiple(of: 2) ? .power : .applications
+        let kind: DashboardSidePanelKind = index.isMultiple(of: 2) ? .power : .applications
+        precondition(!NSScreen.screens.isEmpty)
+        if index > 0 { precondition(sidePanelController?.isVisible == true) }
+        dashboardState.sidePanel = kind
+        precondition(sidePanelController?.isVisible == true)
+        print("SOURCE", kind, dashboardState.sidePanelSourceY(for: kind, in: panel) as Any)
     }
     var soakMounted: Bool { dashboardMounted }
     var soakVisible: Bool { panel.isVisible }
