@@ -160,7 +160,6 @@ enum StatusPanelMotion {
             button.action = #selector(togglePanel)
         }
         hostingView = NSHostingView<AnyView>(rootView: AnyView(EmptyView()))
-        dashboardState.sourceHost = hostingView
         // Never show the bright system scroll indicator over Liquid Glass.
         // NSScrollView still handles trackpad/wheel and momentum events when
         // vertical scroller chrome is disabled.
