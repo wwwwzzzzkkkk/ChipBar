@@ -61,7 +61,12 @@ extension MenuController {
     func soakClose() { hidePanel(animated: false) }
     func soakSwitchSidecar(_ index: Int) {
         guard panel.isVisible else { return }
-        dashboardState.sidePanel = index.isMultiple(of: 2) ? .power : .applications
+        let kind: DashboardSidePanelKind = index.isMultiple(of: 2) ? .power : .applications
+        precondition(!NSScreen.screens.isEmpty)
+        if index > 0 { precondition(sidePanelController?.isVisible == true) }
+        dashboardState.sidePanel = kind
+        precondition(sidePanelController?.isVisible == true)
+
     }
     var soakMounted: Bool { dashboardMounted }
     var soakVisible: Bool { panel.isVisible }
@@ -95,6 +100,7 @@ import SwiftUI
     @MainActor static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        UserDefaults.standard.register(defaults: [DashboardTileLayoutModel.orderKey: ["powerSupply", "applications", "cluster", "powerTrend"]])
         let monitor = Monitor()
         let controller = MenuController(monitor: monitor)
         let duration = Int(CommandLine.arguments[1])!
@@ -170,7 +176,7 @@ import SwiftUI
                     }
                     let data = try! JSONSerialization.data(withJSONObject: records, options: [.prettyPrinted, .sortedKeys])
                     try! data.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
-                    let success = monitor.connected && monitor.history.count > 0
+                    let success = exerciseSidecards ? (switchIndex >= 12 && !transitionGaps.isEmpty) : (monitor.connected && monitor.history.count > 0)
                     monitor.stop(forQuit: true)
                     exit(success ? 0 : 1)
                 }
