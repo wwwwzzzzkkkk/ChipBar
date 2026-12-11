@@ -7,7 +7,6 @@ struct ClusterSidecarSizingTests {
         for kind in [DashboardSidePanelKind.cluster, .power, .applications, .externalDisk] {
             #expect(SidePanelOpeningPolicy.presentsFinalContentBeforeShowing(kind))
         }
-        #expect(SidePanelLayout.clusterDisclosureAnimationDuration > 0)
     }
 
     @Test func sidecarRevealKeepsTheEdgeNearestHomeFixed() {
@@ -146,16 +145,13 @@ struct ClusterSidecarSizingTests {
             from: formerlyClamped, to: left, parent: home, visible: screen))
     }
 
-    @Test func taskDisclosurePinsWindowAndSmallFirstFitCorrectionsAreIgnored() {
-        #expect(!ClusterSidecarSizing.shouldResizeWindow(
-            from: 420, to: 780, available: 1100, userDisclosurePinned: true))
-        #expect(ClusterSidecarSizing.shouldResizeWindow(
-            from: 420, to: 780, available: 1100, userDisclosurePinned: false))
-        #expect(!ClusterSidecarSizing.shouldResizeWindow(
-            from: 420, to: 426, available: 1100, userDisclosurePinned: false))
-        // A screen-size change is still allowed to shrink an overlong panel.
-        #expect(ClusterSidecarSizing.shouldResizeWindow(
-            from: 700, to: 480, available: 500, userDisclosurePinned: true))
+    @Test func clusterDisclosureFitsContentBelowItsOriginalTop() {
+        let visible = CGRect(x: 0, y: 100, width: 1400, height: 1000)
+        for (content, expected): (CGFloat, CGFloat) in [(420, 420), (700, 700), (1100, 792), (420, 420)] {
+            let height = ClusterSidecarSizing.windowHeight(content: content, top: 900, visible: visible)
+            #expect(height == expected)
+            #expect(ClusterSidecarSizing.bottomY(anchoredTop: 900, height: height, visibleMinY: 100) + height == 900)
+        }
     }
 
     @Test func disclosurePreservesCurrentScrollInsteadOfJumpingBackToTitle() {

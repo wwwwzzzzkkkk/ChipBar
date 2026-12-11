@@ -50,16 +50,12 @@ import QuartzCore
     private var contentFitTask: Task<Void, Never>?
     private var measuredContentHeight: CGFloat = 0
     private var resetClusterScrollOnFit = false
-    // User interactions pin the native window; only its document grows.
-    private var clusterViewportPinned = false
-    private var clusterDisclosureAnimationDeadline: TimeInterval = 0
     private var contentAnchoredTop: CGFloat?
     private var powerScrollSubscription: AnyCancellable?
     private var powerViewportTracksScroll = false
     private var clusterLayoutSubscription: AnyCancellable?
     private var clusterTaskSubscription: AnyCancellable?
     private var externalTaskSubscription: AnyCancellable?
-    private var taskDisclosureSubscription: AnyCancellable?
 
     var isKeyWindow: Bool { panel.isKeyWindow }
     var isVisible: Bool { panel.isVisible }
@@ -127,19 +123,6 @@ import QuartzCore
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.scheduleClusterFit() }
-        taskDisclosureSubscription = cluster.$taskLayoutVersion
-            .dropFirst()
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                // Pin the NSPanel when its SwiftUI rows are manually expanded.
-                self.clusterViewportPinned = true
-                self.clusterDisclosureAnimationDeadline =
-                    ProcessInfo.processInfo.systemUptime
-                    + SidePanelLayout.clusterDisclosureAnimationDuration + 0.02
-                self.scheduleClusterFit()
-            }
         let center = NotificationCenter.default
         let clip = scrollView.contentView
         clip.postsBoundsChangedNotifications = true
@@ -276,8 +259,6 @@ import QuartzCore
         transition = UUID()
         let token = transition
         if !preservingMotion { navigationDeadline = 0 }
-        clusterViewportPinned = false
-        clusterDisclosureAnimationDeadline = 0
         contentFitTask?.cancel()
         contentFitTask = nil
         measuredContentHeight = 0
@@ -327,7 +308,7 @@ import QuartzCore
         let preferredHeight: CGFloat
         switch kind {
         case .cluster:
-            preferredHeight = ClusterSidecarSizing.windowHeight(content: desiredHeight, available: visible.height)
+            preferredHeight = ClusterSidecarSizing.windowHeight(content: desiredHeight, top: requestedTop, visible: visible)
         case .applications, .power, .powerHistory:
             preferredHeight = SidePanelPlacement.powerViewportHeight(
                 content: desiredHeight, anchoredTop: requestedTop, visible: visible)
@@ -662,14 +643,13 @@ import QuartzCore
             measuredContentHeight = min(10_000, measuredHeight)
         }
         guard let kind = openedKind, kind.fitsContentHeight, panel.isVisible else { return }
-        // Top-anchored pages follow SwiftUI's measurement; Cluster still fits
-        // after its task disclosures settle. Native navigation takes priority.
+        // Defer to an active native navigation transition.
         contentFitTask?.cancel()
         let token = transition
-        let remaining = max(clusterDisclosureAnimationDeadline, navigationDeadline)
+        let remaining = navigationDeadline
             - ProcessInfo.processInfo.systemUptime
         let delayMilliseconds = remaining > 0
-            ? max(16, Int((remaining * 1000).rounded(.up)) + 16) : (kind.usesTopAnchoredViewport ? 0 : 75)
+            ? max(16, Int((remaining * 1000).rounded(.up)) + 16) : 0
         contentFitTask = Task { @MainActor [weak self] in
             if delayMilliseconds > 0 {
                 do { try await Task.sleep(for: .milliseconds(delayMilliseconds)) }
@@ -700,25 +680,21 @@ import QuartzCore
                 openedAt: self.contentAnchoredTop ?? old.maxY,
                 visibleMaxY: visible.maxY)
             let available = isCluster
-                ? ClusterSidecarSizing.windowHeight(content: content, available: visible.height)
+                ? ClusterSidecarSizing.windowHeight(content: content, top: top, visible: visible)
                 : SidePanelPlacement.powerViewportHeight(content: content, anchoredTop: top, visible: visible)
             // Shrink from the bottom even when a disclosure is clicked after
             // scrolling down. Let the viewport grow again as the user scrolls up.
             let remainingContent = max(1, content - max(0, previousScrollY))
             self.powerViewportTracksScroll = !isCluster && remainingContent < available
             let proposed = self.powerViewportTracksScroll ? remainingContent : available
-            let resizeWindow = isCluster
-                ? ClusterSidecarSizing.shouldResizeWindow(
-                    from: old.height, to: proposed, available: visible.height,
-                    userDisclosurePinned: self.clusterViewportPinned)
-                : abs(old.height - proposed) >= 0.5
+            let resizeWindow = abs(old.height - proposed) >= 0.5
             let height = resizeWindow ? proposed : old.height
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
 
             // Keep the full document available when its viewport is capped
-            // by the screen or pinned by a Cluster task disclosure.
+            // by the screen.
             let size = NSSize(width: width, height: max(content, height))
             if self.host.frame.size != size { self.host.setFrameSize(size) }
             let needsScroll = content > height + 2
@@ -785,8 +761,6 @@ import QuartzCore
         contentFitTask = nil
         measuredContentHeight = 0
         resetClusterScrollOnFit = false
-        clusterViewportPinned = false
-        clusterDisclosureAnimationDeadline = 0
         navigationDeadline = 0
         contentAnchoredTop = nil
         let interrupted = revealPresentation()

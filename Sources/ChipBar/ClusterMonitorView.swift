@@ -141,7 +141,6 @@ struct ClusterMonitorPanel: View {
                 Spacer(minLength: 0)
                 Button {
                     showNetworkHelp.toggle()
-                    cluster.requestTaskLayoutFit()
                 } label: {
                     Image(systemName: "questionmark.circle")
                         .foregroundStyle(.secondary)
@@ -333,11 +332,8 @@ struct ClusterMonitorPanel: View {
             if node.tasks.count > 1 {
                 let expanded = expandedTaskNodeIDs.contains(node.id)
                 Button {
-                    // Do not put the entire panel in a SwiftUI animation
-                    // transaction. Only the rows below this header animate.
                     if expanded { expandedTaskNodeIDs.remove(node.id) }
                     else { expandedTaskNodeIDs.insert(node.id) }
-                    cluster.requestTaskLayoutFit()
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "square.stack.3d.up")
@@ -364,20 +360,11 @@ struct ClusterMonitorPanel: View {
                 if let average = averageKnownProgress(node.tasks) {
                     ProgressView(value: average).tint(accent).controlSize(.mini)
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    if expanded {
-                        ForEach(node.tasks) { task in
-                            taskDetail(task)
-                        }
-                        .transition(.opacity)
+                if expanded {
+                    ForEach(node.tasks) { task in
+                        taskDetail(task)
                     }
                 }
-                .animation(
-                    reduceMotion ? nil :
-                        SidePanelNavigationMotion.animation(opening: expanded),
-                    value: expanded
-                )
-                .clipped()
             } else if let task = node.tasks.first {
                 taskDetail(task)
             }

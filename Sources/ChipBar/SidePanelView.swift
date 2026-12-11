@@ -25,7 +25,6 @@ enum SidePanelLayout {
     static let diskHeight: CGFloat = 334
     static let clusterHeight: CGFloat = 310
     static let powerHistoryHeight: CGFloat = 530
-    static let clusterDisclosureAnimationDuration = SidePanelNavigationMotion.enterDuration
 
     static func width(for kind: DashboardSidePanelKind?) -> CGFloat {
         switch kind {
@@ -250,15 +249,9 @@ private struct SidePanelContentHeightKey: PreferenceKey {
 enum ClusterSidecarSizing {
     static let minimumHeight: CGFloat = 210
     static let edgeInset: CGFloat = 8
-    // AppKit/SwiftUI can disagree by a few points on the first intrinsic fit.
-    // Those corrections are visual noise, not new content worth moving a panel.
-    static let resizeTolerance: CGFloat = 14
-
-    static func shouldResizeWindow(from current: CGFloat, to proposed: CGFloat,
-                                   available: CGFloat, userDisclosurePinned: Bool) -> Bool {
-        guard current.isFinite, proposed.isFinite, available.isFinite else { return false }
-        if current > max(1, available - edgeInset * 2) + 1 { return true }
-        return !userDisclosurePinned && abs(current - proposed) > resizeTolerance
+    static func windowHeight(content: CGFloat, top: CGFloat, visible: CGRect) -> CGFloat {
+        let preferred = windowHeight(content: content, available: visible.height)
+        return SidePanelPlacement.powerViewportHeight(content: preferred, anchoredTop: top, visible: visible)
     }
 
     static func preservedScrollOffset(_ current: CGFloat, documentHeight: CGFloat,
@@ -385,8 +378,8 @@ struct DashboardSidePanelView: View {
         }
         // A disclosure can update SwiftUI's intrinsic size before AppKit
         // catches up. Keep the document top-aligned even between those updates.
-        .frame(minHeight: displayedKind?.usesTopAnchoredViewport == true ? 0 : nil,
-               maxHeight: displayedKind?.usesTopAnchoredViewport == true ? .infinity : nil,
+        .frame(minHeight: displayedKind?.fitsContentHeight == true ? 0 : nil,
+               maxHeight: displayedKind?.fitsContentHeight == true ? .infinity : nil,
                alignment: .topLeading)
         .buttonStyle(ChipBarPressStyle())
     }
