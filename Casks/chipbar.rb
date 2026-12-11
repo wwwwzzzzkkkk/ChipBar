@@ -1,6 +1,6 @@
 cask "chipbar" do
-  version "4.1.14"
-  sha256 "e9c0221b7924b79a301016092c9e2b72bfaa8684126c43e631900d5969c321b6"
+  version "4.1.15"
+  sha256 "4ff788752b5ca661cda1612f1b25fd024c46ce0f26d2c0005aacac8d8eb6be37"
 
   url "https://github.com/wwwwzzzzkkkk/ChipBar/releases/download/chipbar-v#{version}/ChipBar-macOS-arm64.zip"
   name "ChipBar"
