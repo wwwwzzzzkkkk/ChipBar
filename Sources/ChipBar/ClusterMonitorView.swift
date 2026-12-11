@@ -331,39 +331,49 @@ struct ClusterMonitorPanel: View {
             Divider()
             if node.tasks.count > 1 {
                 let expanded = expandedTaskNodeIDs.contains(node.id)
-                Button {
-                    if expanded { expandedTaskNodeIDs.remove(node.id) }
-                    else { expandedTaskNodeIDs.insert(node.id) }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "square.stack.3d.up")
-                            .foregroundStyle(accent)
-                        Text(ChipBarLocale.format("Parallel simulations · %d", "并行仿真 · %d 项", node.tasks.count))
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1).minimumScaleFactor(0.8)
-                        Spacer(minLength: 0)
-                        Text(groupSummary(node.tasks))
-                            .font(.caption2).foregroundStyle(.secondary)
-                            .lineLimit(1).minimumScaleFactor(0.8)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.medium))
-                            .rotationEffect(.degrees(expanded ? 180 : 0))
-                            .animation(reduceMotion ? nil :
-                                SidePanelNavigationMotion.animation(opening: expanded),
-                                value: expanded)
-                            .foregroundStyle(.secondary)
+                let motion = ChipBarMotion.optional(SidePanelNavigationMotion.animation(opening: expanded),
+                                                    reduceMotion: reduceMotion)
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        if expanded { expandedTaskNodeIDs.remove(node.id) }
+                        else { expandedTaskNodeIDs.insert(node.id) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.stack.3d.up")
+                                .foregroundStyle(accent)
+                            Text(ChipBarLocale.format("Parallel simulations · %d", "并行仿真 · %d 项", node.tasks.count))
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                            Spacer(minLength: 0)
+                            Text(groupSummary(node.tasks))
+                                .font(.caption2).foregroundStyle(.secondary)
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.medium))
+                                .rotationEffect(.degrees(expanded ? 180 : 0))
+                                .animation(motion, value: expanded)
+                                .foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(expanded ? "折叠并行仿真" : "展开并行仿真")
-                if let average = averageKnownProgress(node.tasks) {
-                    ProgressView(value: average).tint(accent).controlSize(.mini)
-                }
-                if expanded {
-                    ForEach(node.tasks) { task in
-                        taskDetail(task)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(expanded ? "折叠并行仿真" : "展开并行仿真")
+                    if let average = averageKnownProgress(node.tasks) {
+                        ProgressView(value: average).tint(accent).controlSize(.mini)
+                            .padding(.top, 8)
                     }
+                    TaskDisclosureLayout(fraction: expanded ? 1 : 0) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(node.tasks) { task in
+                                taskDetail(task)
+                            }
+                        }
+                        .padding(.top, 8)
+                    }
+                    .clipped()
+                    .accessibilityHidden(!expanded)
+                    .allowsHitTesting(expanded)
+                    .animation(motion, value: expanded)
                 }
             } else if let task = node.tasks.first {
                 taskDetail(task)
@@ -453,5 +463,26 @@ struct ClusterMonitorPanel: View {
     private func text(_ value: Double?, unit: String) -> String {
         guard let value else { return "—" }
         return String(format: "%.0f%@", value, unit)
+    }
+}
+
+/// Measure the rows at their natural height while revealing them from the top.
+/// The window receives the same intermediate heights as the visible rows.
+private struct TaskDisclosureLayout: Layout {
+    var fraction: CGFloat
+
+    var animatableData: CGFloat {
+        get { fraction }
+        set { fraction = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
+        return CGSize(width: rows.width, height: rows.height * min(1, max(0, fraction)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }

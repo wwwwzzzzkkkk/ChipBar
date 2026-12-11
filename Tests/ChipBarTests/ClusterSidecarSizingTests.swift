@@ -145,6 +145,14 @@ struct ClusterSidecarSizingTests {
             from: formerlyClamped, to: left, parent: home, visible: screen))
     }
 
+    @Test func clusterDisclosureRespectsReducedMotionInBothDirections() {
+        for opening in [true, false] {
+            let animation = SidePanelNavigationMotion.animation(opening: opening)
+            #expect(ChipBarMotion.optional(animation, reduceMotion: false) == animation)
+            #expect(ChipBarMotion.optional(animation, reduceMotion: true) == nil)
+        }
+    }
+
     @Test func clusterDisclosureFitsContentBelowItsOriginalTop() {
         let visible = CGRect(x: 0, y: 100, width: 1400, height: 1000)
         for (content, expected): (CGFloat, CGFloat) in [(420, 420), (700, 700), (1100, 792), (420, 420)] {
