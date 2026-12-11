@@ -172,7 +172,9 @@ struct ClusterMonitorPanel: View {
     }
 
     private func nearbyCard(_ device: ClusterNearbyDevice) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let reading = device.paired ? cluster.peers.first(where: { $0.id == device.id }) : nil
+        let online = reading?.isOnline() == true
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
                 Image(systemName: "laptopcomputer")
                     .foregroundStyle(accent)
@@ -181,6 +183,7 @@ struct ClusterMonitorPanel: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if device.paired {
+                    if online { batteryLabel(reading?.batteryPercent) }
                     Text("已配对")
                         .font(.caption2).foregroundStyle(.secondary)
                 } else if cluster.pairingCandidate?.id != device.id {
@@ -188,9 +191,8 @@ struct ClusterMonitorPanel: View {
                         .font(.caption.weight(.medium))
                 }
             }
-            if device.paired,
-               let reading = cluster.peers.first(where: { $0.id == device.id }) {
-                if reading.isOnline() {
+            if let reading {
+                if online {
                     metricRow(reading)
                     healthRow(reading)
                     taskList(reading)
@@ -247,6 +249,7 @@ struct ClusterMonitorPanel: View {
                 Text(node.name).font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if local || node.isOnline() { batteryLabel(node.batteryPercent) }
                 let hasData = local ? monitor.connected : node.isOnline()
                 Circle().fill(hasData ? Color.green : .orange)
                     .frame(width: 6, height: 6)
@@ -271,6 +274,25 @@ struct ClusterMonitorPanel: View {
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassTile(radius: 20)
+    }
+
+    @ViewBuilder private func batteryLabel(_ percent: Double?) -> some View {
+        if let percent, (0...100).contains(percent) {
+            let value = percent.formatted(.number.precision(.fractionLength(0)))
+            let symbol: String = switch percent {
+            case 0..<13: "battery.0"
+            case 13..<38: "battery.25"
+            case 38..<63: "battery.50"
+            case 63..<88: "battery.75"
+            default: "battery.100"
+            }
+            Label(value + "%", systemImage: symbol)
+                .font(.caption2)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .accessibilityLabel(ChipBarLocale.choose("Battery " + value + "%", "电量 " + value + "%"))
+        }
     }
 
     private func metricRow(_ node: ClusterNodeReadout) -> some View {

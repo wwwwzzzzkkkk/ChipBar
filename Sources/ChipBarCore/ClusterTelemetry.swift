@@ -53,13 +53,15 @@ public struct ClusterNodeReadout: Codable, Equatable, Identifiable, Sendable {
     public let cpuTemperatureC: Double?
     /// Highest actually sampled fan speed. nil means no readable sensor.
     public let fanRPM: Double?
+    /// Remaining internal battery charge, absent on desktops and older peers.
+    public let batteryPercent: Double?
     public let tasks: [ClusterTaskReadout]
 
     public init(id: String, name: String, chip: String, timestamp: Date,
                 cpu: Double?, gpu: Double?, memoryUsedGB: Double?,
                 memoryTotalGB: Double?, chipWatts: Double?,
                 cpuTemperatureC: Double?, fanRPM: Double? = nil,
-                tasks: [ClusterTaskReadout]) {
+                batteryPercent: Double? = nil, tasks: [ClusterTaskReadout]) {
         self.id = String(id.prefix(64))
         self.name = String(name.prefix(64))
         self.chip = String(chip.prefix(64))
@@ -72,6 +74,7 @@ public struct ClusterNodeReadout: Codable, Equatable, Identifiable, Sendable {
         self.cpuTemperatureC = cpuTemperatureC?.isFinite == true
             ? cpuTemperatureC : nil
         self.fanRPM = Self.nonnegative(fanRPM)
+        self.batteryPercent = batteryPercent.flatMap { (0...100).contains($0) ? $0 : nil }
         self.tasks = Array(tasks.prefix(12))
     }
 

@@ -295,6 +295,10 @@ actor ChipBarPowerSampler {
         var charged: Bool
     }
 
+    static func internalBatteryPercent() -> Double? {
+        batteryState()?.percent
+    }
+
     private static func batteryState() -> BatteryState? {
         guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef]

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import Testing
 @testable import ChipBarCore
 
 final class ClusterTelemetryTests: XCTestCase {
@@ -88,5 +89,41 @@ final class ClusterTelemetryTests: XCTestCase {
         XCTAssertEqual(snapshot.gpu, 0)
         XCTAssertNil(snapshot.memoryUsedGB)
         XCTAssertNil(snapshot.chipWatts)
+    }
+}
+
+struct ClusterBatteryTelemetryTests {
+    @Test func sharesBatteryLevelAndDecodesLegacyNodes() throws {
+        let now = Date()
+        let node = ClusterNodeReadout(
+            id: "laptop", name: "MacBook Pro", chip: "M1 Pro",
+            timestamp: now, cpu: nil, gpu: nil, memoryUsedGB: nil,
+            memoryTotalGB: nil, chipWatts: nil, cpuTemperatureC: nil,
+            batteryPercent: 72, tasks: [])
+        let key = Data(repeating: 0x31, count: 32)
+        let frame = try ClusterSecureWire.seal(node, key: key)
+        let decoded = try ClusterSecureWire.open(Data(frame.dropFirst(4)), key: key, now: now)
+        #expect(decoded.batteryPercent == 72)
+
+        var legacy = try #require(JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(node)) as? [String: Any])
+        legacy.removeValue(forKey: "batteryPercent")
+        let data = try JSONSerialization.data(withJSONObject: legacy)
+        let legacyNode = try JSONDecoder().decode(ClusterNodeReadout.self, from: data)
+        #expect(legacyNode.batteryPercent == nil)
+    }
+
+    @Test(arguments: [0.0, 100.0, -1.0, 101.0, Double.nan])
+    func keepsChargeWithinPhysicalRange(_ percent: Double) {
+        let node = ClusterNodeReadout(
+            id: "laptop", name: "MacBook Pro", chip: "M1 Pro",
+            timestamp: Date(), cpu: nil, gpu: nil, memoryUsedGB: nil,
+            memoryTotalGB: nil, chipWatts: nil, cpuTemperatureC: nil,
+            batteryPercent: percent, tasks: [])
+        if (0...100).contains(percent) {
+            #expect(node.batteryPercent == percent)
+        } else {
+            #expect(node.batteryPercent == nil)
+        }
     }
 }

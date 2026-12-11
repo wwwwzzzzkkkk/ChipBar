@@ -44,6 +44,7 @@ struct ClusterPairingCandidate: Equatable {
     @Published private(set) var enabled: Bool = false
     @Published private(set) var needsKeychainAccess = false
     @Published private(set) var peers: [ClusterNodeReadout] = []
+    @Published private var localBatteryPercent: Double?
     @Published private(set) var observedOpenFASTTasks: [ClusterTaskReadout] = []
     @Published private(set) var externalTasks: [ClusterTaskReadout] = []
     @Published private(set) var taskLayoutVersion = 0
@@ -94,6 +95,7 @@ struct ClusterPairingCandidate: Equatable {
         discoveryGraceTask?.cancel()
         discoveryGraceTask = nil
         if value {
+            refreshBatteryPercent()
             if loadCredentials() { start() }
             scanOpenFASTIfNeeded(force: true)
         } else if !enabled {
@@ -235,6 +237,7 @@ struct ClusterPairingCandidate: Equatable {
             chipWatts: sample?.total,
             cpuTemperatureC: sample?.cpuTemperature,
             fanRPM: sample?.fans.map(\.rpm).max(),
+            batteryPercent: localBatteryPercent,
             // External GPT/Codex status is authoritative when present.
             // Otherwise scan only the local running OpenFAST process.
             tasks: externalTasks.isEmpty ? observedOpenFASTTasks : externalTasks)
@@ -525,7 +528,13 @@ struct ClusterPairingCandidate: Equatable {
         if latest != nearby { nearby = latest }
     }
 
+    private func refreshBatteryPercent() {
+        let percent = ChipBarPowerSampler.internalBatteryPercent()
+        if localBatteryPercent != percent { localBatteryPercent = percent }
+    }
+
     private func tick() {
+        if enabled || panelVisible { refreshBatteryPercent() }
         connectDiscovered()
         // Refresh external GPT/Codex manifest when it changes, without
         // reading it on every SwiftUI body evaluation.
