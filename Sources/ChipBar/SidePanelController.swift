@@ -685,7 +685,7 @@ import QuartzCore
             // Shrink from the bottom even when a disclosure is clicked after
             // scrolling down. Let the viewport grow again as the user scrolls up.
             let remainingContent = max(1, content - max(0, previousScrollY))
-            self.powerViewportTracksScroll = !isCluster && remainingContent < available
+            self.powerViewportTracksScroll = !isCluster && kind != .power && remainingContent < available
             let proposed = self.powerViewportTracksScroll ? remainingContent : available
             let resizeWindow = abs(old.height - proposed) >= 0.5
             let height = resizeWindow ? proposed : old.height

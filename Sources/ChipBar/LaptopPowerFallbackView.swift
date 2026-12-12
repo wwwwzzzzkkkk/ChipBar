@@ -75,6 +75,7 @@ struct LaptopPowerFallbackView: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
         }
+        .disclosureGroupStyle(PowerDisclosureStyle())
         .accessibilityHint(ChipBarLocale.choose(
             "Shows each sampled SMC sensor; unavailable is not zero.",
             "显示各 SMC 读数；不可用不等于零。"))

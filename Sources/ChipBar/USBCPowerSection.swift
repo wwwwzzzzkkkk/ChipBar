@@ -84,7 +84,7 @@ struct USBCPowerSection: View {
                         HStack {
                             Text(showsOtherPorts ? "收起其他接口" : "其他接口（\(others.count)）")
                             Spacer()
-                            Image(systemName: showsOtherPorts ? "chevron.up" : "chevron.down")
+                            PowerDisclosureChevron(expanded: showsOtherPorts)
                         }
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
@@ -93,7 +93,7 @@ struct USBCPowerSection: View {
                     }
                     .buttonStyle(.plain)
 
-                    USBDisclosureDetails(expanded: showsOtherPorts) {
+                    PowerDisclosureDetails(expanded: showsOtherPorts) {
                         VStack(alignment: .leading, spacing: 10) {
                             ForEach(others) { port in
                                 USBCPortRow(port: port, tint: .secondary,
@@ -172,7 +172,7 @@ private struct USBCPortRow: View {
                         Text(port.watts.map { "\(USBCFormat.watts($0, precision: 2)) W" } ?? "— W")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        PowerDisclosureChevron(expanded: expanded)
                             .font(.system(size: 9, weight: .medium))
                             .foregroundStyle(.tertiary)
                     }
@@ -193,7 +193,7 @@ private struct USBCPortRow: View {
                 ConnectionRateRow(link: link).padding(.top, 5)
             }
 
-            USBDisclosureDetails(expanded: expanded) {
+            PowerDisclosureDetails(expanded: expanded) {
                 VStack(alignment: .leading, spacing: 0) {
                     Rectangle().fill(Color.primary.opacity(0.10))
                         .frame(height: 1)
@@ -275,7 +275,7 @@ struct USBDeviceLinkSection: View {
                     Text("\(devices.count)")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    PowerDisclosureChevron(expanded: expanded)
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                 }
@@ -283,7 +283,7 @@ struct USBDeviceLinkSection: View {
             }
             .buttonStyle(.plain)
 
-            USBDisclosureDetails(expanded: expanded) {
+            PowerDisclosureDetails(expanded: expanded) {
                 VStack(alignment: .leading, spacing: 9) {
                     if devices.isEmpty {
                         Text("暂未识别到 USB 设备")
@@ -327,7 +327,42 @@ struct USBDeviceLinkSection: View {
     }
 }
 
-private struct USBDisclosureDetails<Content: View>: View {
+private struct PowerDisclosureChevron: View {
+    let expanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Image(systemName: "chevron.down")
+            .rotationEffect(.degrees(expanded ? -180 : 0))
+            .animation(reduceMotion ? nil : SidePanelNavigationMotion.animation(opening: expanded), value: expanded)
+            .accessibilityHidden(true)
+    }
+}
+
+struct PowerDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                configuration.isExpanded.toggle()
+            } label: {
+                HStack {
+                    configuration.label
+                    Spacer()
+                    PowerDisclosureChevron(expanded: configuration.isExpanded)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(configuration.isExpanded
+                ? ChipBarLocale.choose("Expanded", "已展开") : ChipBarLocale.choose("Collapsed", "已收起"))
+            PowerDisclosureDetails(expanded: configuration.isExpanded) {
+                configuration.content.padding(.top, 5)
+            }
+        }
+    }
+}
+
+private struct PowerDisclosureDetails<Content: View>: View {
     let expanded: Bool
     @ViewBuilder let content: Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -337,6 +372,7 @@ private struct USBDisclosureDetails<Content: View>: View {
             content
         }
         .clipped()
+        .opacity(expanded ? 1 : 0)
         .allowsHitTesting(expanded)
         .accessibilityHidden(!expanded)
         .animation(reduceMotion ? nil : SidePanelNavigationMotion.animation(opening: expanded),

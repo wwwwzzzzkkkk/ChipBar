@@ -472,7 +472,7 @@ struct PowerSupplyDetailView: View {
             }
             if !connectionSpeeds.isEmpty {
                 DisclosureGroup(isExpanded: $showsInterfaceDetails) {
-                    if showsInterfaceDetails {
+                    VStack(alignment: .leading, spacing: 8) {
                         ForEach(connectionSpeeds) { link in
                             ConnectionRateRow(link: link, detailed: true)
                         }
@@ -480,6 +480,7 @@ struct PowerSupplyDetailView: View {
                 } label: {
                     Text(ChipBarLocale.choose("Technical details", "技术详情")).font(.caption)
                 }
+                .disclosureGroupStyle(PowerDisclosureStyle())
                 .padding(12)
                 .glassTile(radius: 26)
             }
