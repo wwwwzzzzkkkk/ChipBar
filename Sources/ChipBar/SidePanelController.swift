@@ -52,6 +52,7 @@ import QuartzCore
     private var resetClusterScrollOnFit = false
     private var contentAnchoredTop: CGFloat?
     private var powerScrollSubscription: AnyCancellable?
+    private var animateInitialPowerFit = false
     private var powerViewportTracksScroll = false
     private var clusterLayoutSubscription: AnyCancellable?
     private var clusterTaskSubscription: AnyCancellable?
@@ -342,6 +343,7 @@ import QuartzCore
         scrollClusterToTop()
         if isCluster { resetClusterScrollOnFit = false }
         var revealDuration: TimeInterval = 0
+        animateInitialPowerFit = kind == .power && arriving
         if arriving || resuming {
             panel.contentView?.layoutSubtreeIfNeeded()
             revealDuration = animateReveal(from: arriving ? .closed : interrupted,
@@ -705,8 +707,15 @@ import QuartzCore
                 let y = ClusterSidecarSizing.bottomY(
                     anchoredTop: top, height: height, visibleMinY: visible.minY)
                 let frame = NSRect(x: old.minX, y: y, width: old.width, height: height)
-                self.panel.setFrame(frame, display: false)
+                if self.animateInitialPowerFit && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                    self.animateInitialPowerFit = false
+                    self.resizeForPageTransition(to: frame, after: 0)
+                    self.navigationDeadline = ProcessInfo.processInfo.systemUptime + SidePanelNavigationMotion.pageDuration
+                } else {
+                    self.panel.setFrame(frame, display: false)
+                }
             }
+            self.animateInitialPowerFit = false
             self.scrollView.layoutSubtreeIfNeeded()
             if self.resetClusterScrollOnFit {
                 self.scrollClusterToTop()

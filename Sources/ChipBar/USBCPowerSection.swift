@@ -5,6 +5,7 @@ import ChipBarCore
 /// The power bars share ChipBar's cyan/blue palette; link capacity is never
 /// presented as an achieved speed.
 struct USBCPowerSection: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let snapshot: USBCPowerSnapshot
     let speeds: [ConnectionSpeed]
     @State private var showsOtherPorts = false
@@ -79,7 +80,9 @@ struct USBCPowerSection: View {
             if !others.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     Button {
-                        showsOtherPorts.toggle()
+                        withAnimation(reduceMotion ? nil : SidePanelNavigationMotion.animation(opening: !showsOtherPorts)) {
+                            showsOtherPorts.toggle()
+                        }
                     } label: {
                         HStack {
                             Text(showsOtherPorts ? "收起其他接口" : "其他接口（\(others.count)）")
@@ -143,6 +146,7 @@ struct ConnectionRateRow: View {
 }
 
 private struct USBCPortRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let port: USBCPortMeasurement
     let tint: Color
     let devices: [USBCDeviceLink]
@@ -160,7 +164,9 @@ private struct USBCPortRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                expanded.toggle()
+                withAnimation(reduceMotion ? nil : SidePanelNavigationMotion.animation(opening: !expanded)) {
+                    expanded.toggle()
+                }
             } label: {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 6) {
@@ -258,13 +264,16 @@ private struct USBCPortRow: View {
 /// IOKit-reported USB device link speeds. These devices are not attributed to
 /// a physical connector without a verified registry-path association.
 struct USBDeviceLinkSection: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let devices: [USBCDeviceLink]
     @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                expanded.toggle()
+                withAnimation(reduceMotion ? nil : SidePanelNavigationMotion.animation(opening: !expanded)) {
+                    expanded.toggle()
+                }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "cable.connector.horizontal")
@@ -340,10 +349,13 @@ private struct PowerDisclosureChevron: View {
 }
 
 struct PowerDisclosureStyle: DisclosureGroupStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                configuration.isExpanded.toggle()
+                withAnimation(reduceMotion ? nil : SidePanelNavigationMotion.animation(opening: !configuration.isExpanded)) {
+                    configuration.isExpanded.toggle()
+                }
             } label: {
                 HStack {
                     configuration.label
