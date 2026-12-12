@@ -37,7 +37,7 @@ struct USBCPowerSection: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
-                    Text("SMC 输出端")
+                    Text(ChipBarLocale.choose("Power to devices", "为设备供电"))
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                 }
@@ -114,14 +114,27 @@ struct USBCPowerSection: View {
 
 struct ConnectionRateRow: View {
     let link: ConnectionSpeed
+    var detailed = false
+
+    private var title: String {
+        if !detailed, let displayName = link.displayName { return displayName }
+        return link.name == link.id ? link.id : "\(link.name) · \(link.id)"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(link.name == link.id ? link.id : "\(link.name) · \(link.id)")
+            Text(title)
                 .font(.caption.weight(.medium))
-            HStack(spacing: 12) {
-                Text(ChipBarLocale.choose(link.disk ? "Read" : "Receive", link.disk ? "读取" : "接收") + " " + NetworkRate.text(link.incoming))
-                Text(ChipBarLocale.choose(link.disk ? "Write" : "Send", link.disk ? "写入" : "发送") + " " + NetworkRate.text(link.outgoing))
+            Group {
+                if !detailed && link.incoming == 0 && link.outgoing == 0 {
+                    Text(ChipBarLocale.choose(link.disk ? "No disk activity" : "No traffic",
+                                              link.disk ? "暂无读写" : "暂无收发"))
+                } else {
+                    HStack(spacing: 12) {
+                        Text(ChipBarLocale.choose(link.disk ? "Read" : "Received", link.disk ? "读取" : "本机接收") + " " + NetworkRate.text(link.incoming))
+                        Text(ChipBarLocale.choose(link.disk ? "Write" : "Sent", link.disk ? "写入" : "本机发送") + " " + NetworkRate.text(link.outgoing))
+                    }
+                }
             }
             .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
         }
@@ -164,10 +177,6 @@ private struct USBCPortRow: View {
                             .foregroundStyle(.tertiary)
                     }
                     HStack(spacing: 5) {
-                        Text(port.protocolName)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text("·")
                         Text(port.status)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
@@ -175,18 +184,6 @@ private struct USBCPortRow: View {
                     }
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("接口上限")
-                            .foregroundStyle(.secondary)
-                        Text(USBCFormat.speed(port.maximumGbps))
-                        Spacer(minLength: 4)
-                        Text(speedLabel)
-                            .foregroundStyle(.secondary)
-                        Text(currentSpeed)
-                    }
-                    .font(.system(size: 10, weight: .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
                 }
                 .contentShape(Rectangle())
             }
@@ -201,6 +198,21 @@ private struct USBCPortRow: View {
                     Rectangle().fill(Color.primary.opacity(0.10))
                         .frame(height: 1)
                         .padding(.vertical, 9)
+                    Text(port.protocolName)
+                        .font(.caption2).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("接口上限")
+                            .foregroundStyle(.secondary)
+                        Text(USBCFormat.speed(port.maximumGbps))
+                        Spacer(minLength: 4)
+                        Text(speedLabel)
+                            .foregroundStyle(.secondary)
+                        Text(currentSpeed)
+                    }
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+                    .padding(.bottom, 7)
                     HStack(spacing: 8) {
                         valueCard("输出电压", value: port.voltage, unit: "V")
                         valueCard("输出电流", value: port.current, unit: "A")

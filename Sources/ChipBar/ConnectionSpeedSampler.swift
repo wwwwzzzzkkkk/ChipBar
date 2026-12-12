@@ -10,6 +10,8 @@ struct ConnectionSpeed: Identifiable, Sendable {
     let disk: Bool
     let incoming: Double?
     let outgoing: Double?
+    /// Only connections with an identifiable user-facing purpose appear by default.
+    var displayName: String? = nil
 }
 
 /// Scoped to the visible port list. Each row has its own counter baseline.
@@ -29,13 +31,39 @@ actor ConnectionSpeedSampler {
                 names[id] = SCNetworkInterfaceGetLocalizedDisplayName(interface) as String?
             }
         }
+        let store = SCDynamicStoreCreate(nil, "ChipBar" as CFString, nil, nil)
+        var displayNames: [String: String] = [:]
         if let prefs, let set = SCNetworkSetCopyCurrent(prefs),
            let services = SCNetworkSetCopyServices(set) as? [SCNetworkService] {
             for service in services {
-                if let interface = SCNetworkServiceGetInterface(service),
-                   let id = SCNetworkInterfaceGetBSDName(interface) as String?,
-                   let label = SCNetworkServiceGetName(service) as String? {
+                guard let interface = SCNetworkServiceGetInterface(service),
+                      let label = SCNetworkServiceGetName(service) as String? else { continue }
+                let type = SCNetworkInterfaceGetInterfaceType(interface) as String?
+                if let id = SCNetworkInterfaceGetBSDName(interface) as String? {
                     names[id] = label
+                    let linkKey = SCDynamicStoreKeyCreateNetworkInterfaceEntity(nil, kSCDynamicStoreDomainState,
+                                                                                id as CFString, kSCEntNetLink)
+                    let link = store.flatMap { SCDynamicStoreCopyValue($0, linkKey) as? [String: Any] }
+                    if link?[kSCPropNetLinkActive as String] as? Bool == true {
+                        if type == kSCNetworkInterfaceTypeIEEE80211 as String {
+                            displayNames[id] = "Wi-Fi"
+                        } else if type == kSCNetworkInterfaceTypeEthernet as String {
+                            let adapter = label.contains("(" + id + ")")
+                            displayNames[id] = adapter ? ChipBarLocale.choose("Wired adapter", "有线网卡")
+                                : ChipBarLocale.choose("Ethernet", "有线网络")
+                        }
+                    }
+                }
+                // VPN services can expose the live tunnel name only in their IP state.
+                if let store, let serviceID = SCNetworkServiceGetServiceID(service) {
+                    for entity in [kSCEntNetIPv4, kSCEntNetIPv6] {
+                        let key = SCDynamicStoreKeyCreateNetworkServiceEntity(nil, kSCDynamicStoreDomainState,
+                                                                             serviceID, entity)
+                        let state = SCDynamicStoreCopyValue(store, key) as? [String: Any]
+                        if let id = state?["InterfaceName"] as? String, id.hasPrefix("utun"), label != id {
+                            displayNames[id] = "VPN · " + label
+                        }
+                    }
                 }
             }
         }
@@ -44,7 +72,7 @@ actor ConnectionSpeedSampler {
             ports[id] = PortTopology.port(forBSDName: id, sockets: sockets)
         }
         if let prefs, let bridges = SCPreferencesPathGetValue(prefs, "/VirtualNetworkInterfaces/Bridge" as CFString) as? [String: [String: Any]],
-           let store = SCDynamicStoreCreate(nil, "ChipBar" as CFString, nil, nil) {
+           let store {
             for (bridge, config) in bridges {
                 guard let members = config["Interfaces"] as? [String] else { continue }
                 var active: [String: Bool] = [:]
@@ -53,6 +81,15 @@ actor ConnectionSpeedSampler {
                                                                             member as CFString, kSCEntNetLink)
                     let link = SCDynamicStoreCopyValue(store, key) as? [String: Any]
                     active[member] = link?[kSCPropNetLinkActive as String] as? Bool
+                }
+                if counters[bridge] != nil {
+                    for member in members { displayNames.removeValue(forKey: member) }
+                    let options = config["Options"] as? [String: Any]
+                    if active.values.contains(true) {
+                        displayNames[bridge] = options?["__AUTO__"] as? String == "thunderbolt-bridge"
+                            ? ChipBarLocale.choose("Mac-to-Mac via Thunderbolt", "Mac 间雷雳传输")
+                            : ChipBarLocale.choose("Bridged network", "桥接网络")
+                    }
                 }
                 ports[bridge] = Self.bridgePort(members: members, active: active, ports: ports)
             }
@@ -63,7 +100,9 @@ actor ConnectionSpeedSampler {
             let rate = disks.rates[id]
             return ConnectionSpeed(id: id, name: name, portID: PortTopology.port(forBSDName: id, sockets: sockets),
                                    disk: true, incoming: rate.map { $0.readMB * 1_000_000 },
-                                   outgoing: rate.map { $0.writeMB * 1_000_000 })
+                                   outgoing: rate.map { $0.writeMB * 1_000_000 },
+                                   displayName: ChipBarLocale.choose("External drive", "外接硬盘")
+                                       + (name.isEmpty || name == id ? "" : " · " + name))
         }
         let ordered = counters.keys.sorted { lhs, rhs in
             if (names[lhs] != nil) != (names[rhs] != nil) { return names[lhs] != nil }
@@ -72,7 +111,7 @@ actor ConnectionSpeedSampler {
         for id in ordered {
             let rate = network.interfaceRates[id]
             rows.append(ConnectionSpeed(id: id, name: names[id] ?? id, portID: ports[id],
-                                        disk: false, incoming: rate?.download, outgoing: rate?.upload))
+                                        disk: false, incoming: rate?.download, outgoing: rate?.upload, displayName: displayNames[id]))
         }
         return rows
     }

@@ -366,6 +366,7 @@ struct PowerSupplyDetailView: View {
     @ObservedObject private var sampler = ChipBarPowerFlowModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var showsInterfaceDetails = false
     @State private var connectionSpeeds: [ConnectionSpeed] = []
     private var reading: ChipBarPowerReading { sampler.reading }
     private var topology: PowerFlowTopology? {
@@ -456,15 +457,28 @@ struct PowerSupplyDetailView: View {
             .animation(active ? .easeInOut(duration: reduceMotion ? 0.18 : 0.24) : nil,
                        value: topology == nil)
 
-            USBCPowerSection(snapshot: reading.usb, speeds: connectionSpeeds)
+            USBCPowerSection(snapshot: reading.usb, speeds: connectionSpeeds.filter { $0.displayName != nil })
             USBDeviceLinkSection(devices: reading.usb.devices)
             let otherLinks = connectionSpeeds.filter { link in
-                !reading.usb.ports.contains { $0.id == link.portID }
+                link.displayName != nil && !reading.usb.ports.contains { $0.id == link.portID }
             }
             if !otherLinks.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(ChipBarLocale.choose("Other connections", "其他连接")).font(.caption.weight(.semibold))
+                    Text(ChipBarLocale.choose("Network connections", "网络连接")).font(.caption.weight(.semibold))
                     ForEach(otherLinks) { link in ConnectionRateRow(link: link) }
+                }
+                .padding(12)
+                .glassTile(radius: 26)
+            }
+            if !connectionSpeeds.isEmpty {
+                DisclosureGroup(isExpanded: $showsInterfaceDetails) {
+                    if showsInterfaceDetails {
+                        ForEach(connectionSpeeds) { link in
+                            ConnectionRateRow(link: link, detailed: true)
+                        }
+                    }
+                } label: {
+                    Text(ChipBarLocale.choose("Technical details", "技术详情")).font(.caption)
                 }
                 .padding(12)
                 .glassTile(radius: 26)
