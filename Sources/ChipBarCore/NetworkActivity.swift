@@ -19,17 +19,22 @@ public struct NetworkRate {
 
 /// Delta each interface separately: reconnects and counter resets establish a new baseline.
 public struct NetworkActivity {
+    public private(set) var interfaceRates: [String: NetworkRate] = [:]
     private var previous: [String: NetworkBytes] = [:]
     private var timestamp: TimeInterval?
     public init() {}
     public mutating func update(_ counters: [String: NetworkBytes], at now: TimeInterval) -> NetworkRate? {
         defer { previous = counters; timestamp = now }
-        guard let timestamp, now > timestamp, now - timestamp <= 30 else { return nil }
+        interfaceRates.removeAll(keepingCapacity: true)
+        guard let timestamp, now.isFinite, now > timestamp, now - timestamp <= 30 else { return nil }
         var download = 0.0, upload = 0.0, valid = false
         for (name, current) in counters {
             guard let old = previous[name], current.received >= old.received, current.sent >= old.sent else { continue }
-            download += Double(current.received - old.received)
-            upload += Double(current.sent - old.sent)
+            let received = Double(current.received - old.received)
+            let sent = Double(current.sent - old.sent)
+            interfaceRates[name] = NetworkRate(download: received / (now - timestamp), upload: sent / (now - timestamp))
+            download += received
+            upload += sent
             valid = true
         }
         return valid ? NetworkRate(download: download / (now - timestamp), upload: upload / (now - timestamp)) : nil

@@ -28,6 +28,21 @@ struct NetworkActivityTests {
         #expect(activity.update(["en0": NetworkBytes(received: 9_002, sent: 9_002)], at: 40) == nil)
     }
 
+    @Test func overlappingBridgeAndTunnelHaveIndependentRates() {
+        var activity = NetworkActivity()
+        let initial = ["bridge0": NetworkBytes(received: 100, sent: 200),
+                       "utun4": NetworkBytes(received: 200, sent: 300)]
+        _ = activity.update(initial, at: 10)
+        #expect(activity.interfaceRates.isEmpty)
+        _ = activity.update(["bridge0": NetworkBytes(received: 300, sent: 600),
+                             "utun4": initial["utun4"]!], at: 12)
+        #expect(activity.interfaceRates["bridge0"]?.download == 100)
+        #expect(activity.interfaceRates["bridge0"]?.upload == 200)
+        #expect(activity.interfaceRates["utun4"]?.download == 0)
+        _ = activity.update(["bridge0": NetworkBytes(received: 1, sent: 2)], at: 14)
+        #expect(activity.interfaceRates.isEmpty)
+    }
+
     @Test func units() {
         #expect(NetworkRate.text(nil) == "—")
         #expect(NetworkRate.text(0) == "0 B/s")

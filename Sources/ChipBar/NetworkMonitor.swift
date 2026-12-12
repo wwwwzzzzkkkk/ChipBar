@@ -28,7 +28,7 @@ import ChipBarCore
     }
 
     /// NET_RT_IFLIST2 provides 64-bit counters; getifaddrs wraps after 4 GB.
-    nonisolated static func counters() -> [String: NetworkBytes]? {
+    nonisolated static func counters(allInterfaces: Bool = false) -> [String: NetworkBytes]? {
         var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
         var size = 0
         guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size > 0, size <= 4_194_304 else { return nil }
@@ -45,12 +45,12 @@ import ChipBarCore
             let item = buffer.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self) }
             guard
                   item.ifm_flags & (IFF_UP | IFF_RUNNING) == (IFF_UP | IFF_RUNNING),
-                  item.ifm_flags & IFF_LOOPBACK == 0 else { continue }
+                  allInterfaces || item.ifm_flags & IFF_LOOPBACK == 0 else { continue }
             var nameBytes = [CChar](repeating: 0, count: Int(IFNAMSIZ))
             guard if_indextoname(UInt32(item.ifm_index), &nameBytes) != nil else { continue }
             let name = String(cString: nameBytes)
             // Exclude loopback, VPN and peer-to-peer interfaces to avoid counting traffic twice.
-            guard name.hasPrefix("en") else { continue }
+            guard allInterfaces || name.hasPrefix("en") else { continue }
             counters[name] = NetworkBytes(received: item.ifm_data.ifi_ibytes, sent: item.ifm_data.ifi_obytes)
         }
         return counters

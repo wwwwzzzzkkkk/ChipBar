@@ -9,6 +9,7 @@ struct DiskActivitySnapshot: Sendable {
     var volumes: [String: [DiskVolumeSpace]] = [:]
     var connected: Set<String> = []
     var external: Set<String> = []
+    var deviceNames: [String: String] = [:]
     var date = Date()
 
     func menuRates(externalOnly: Bool = false, at now: Date = Date(),
@@ -59,7 +60,8 @@ actor DiskActivitySampler {
             var connected: Set<String> = []
             var external: Set<String> = []
             var currentIdentities: [String: UInt64] = [:]
-            for id in ids.prefix(8) where ExternalDisk.validIdentifier(id) {
+            var names: [String: String] = [:]
+            for id in ids where ExternalDisk.validIdentifier(id) {
                 guard let disk = DADiskCreateFromBSDName(kCFAllocatorDefault, session, "/dev/" + id),
                       let desc = DADiskCopyDescription(disk) as? [String: Any],
                       !externalOnly || desc[kDADiskDescriptionDeviceInternalKey as String] as? Bool == false,
@@ -70,7 +72,11 @@ actor DiskActivitySampler {
                 var identity: UInt64 = 0
                 guard IORegistryEntryGetRegistryEntryID(media, &identity) == KERN_SUCCESS else { continue }
                 connected.insert(id); currentIdentities[id] = identity
-                if desc[kDADiskDescriptionDeviceInternalKey as String] as? Bool == false { external.insert(id) }
+                if desc[kDADiskDescriptionDeviceInternalKey as String] as? Bool == false {
+                    external.insert(id)
+                    let model = desc[kDADiskDescriptionDeviceModelKey as String] as? String
+                    names[id] = model?.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
                 if let statistics = Self.driverStatistics(media) {
                     counters[id] = DiskCounters(identity: identity, readBytes: statistics.0, writtenBytes: statistics.1)
                 }
@@ -82,7 +88,7 @@ actor DiskActivitySampler {
             }
             identities = currentIdentities
             cachedVolumes = cachedVolumes.filter { connected.contains($0.key) }
-            return DiskActivitySnapshot(rates: accumulator.update(counters, time: time), volumes: cachedVolumes, connected: connected, external: external)
+            return DiskActivitySnapshot(rates: accumulator.update(counters, time: time), volumes: cachedVolumes, connected: connected, external: external, deviceNames: names)
         }
     }
 
@@ -145,7 +151,7 @@ actor DiskActivitySampler {
     private static func volumeSpaces(session: DASession, ids: Set<String>) -> [String: [DiskVolumeSpace]] {
         var result: [String: [DiskVolumeSpace]] = [:]
         let keys: Set<URLResourceKey> = [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey]
-        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: Array(keys), options: []) ?? []
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [], options: []) ?? []
         for url in urls.prefix(128) {
             guard let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url as CFURL),
                   let desc = DADiskCopyDescription(disk) as? [String: Any],

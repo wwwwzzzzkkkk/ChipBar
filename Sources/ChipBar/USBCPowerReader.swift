@@ -333,7 +333,7 @@ enum USBCPowerReader {
     /// The physical USB-C port is an explicit registry path on UsbIOPort
     /// ancestors, including devices behind hubs. Never infer it just from the
     /// controller bus index: multiple physical sockets can share a controller.
-    private static func physicalPortName(of device: io_registry_entry_t) -> String? {
+    static func physicalPortName(of device: io_registry_entry_t) -> String? {
         var current = device
         IOObjectRetain(current)
         defer { IOObjectRelease(current) }

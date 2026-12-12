@@ -366,6 +366,7 @@ struct PowerSupplyDetailView: View {
     @ObservedObject private var sampler = ChipBarPowerFlowModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var connectionSpeeds: [ConnectionSpeed] = []
     private var reading: ChipBarPowerReading { sampler.reading }
     private var topology: PowerFlowTopology? {
         PowerFlowTopology(reading: reading, chipWatts: sampler.chipWattsAtReading)
@@ -455,8 +456,30 @@ struct PowerSupplyDetailView: View {
             .animation(active ? .easeInOut(duration: reduceMotion ? 0.18 : 0.24) : nil,
                        value: topology == nil)
 
-            USBCPowerSection(snapshot: reading.usb)
+            USBCPowerSection(snapshot: reading.usb, speeds: connectionSpeeds)
             USBDeviceLinkSection(devices: reading.usb.devices)
+            let otherLinks = connectionSpeeds.filter { link in
+                !reading.usb.ports.contains { $0.id == link.portID }
+            }
+            if !otherLinks.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(ChipBarLocale.choose("Other connections", "其他连接")).font(.caption.weight(.semibold))
+                    ForEach(otherLinks) { link in ConnectionRateRow(link: link) }
+                }
+                .padding(12)
+                .glassTile(radius: 26)
+            }
+        }
+        .task(id: active) {
+            connectionSpeeds = []
+            guard active else { return }
+            let sampler = ConnectionSpeedSampler()
+            while !Task.isCancelled {
+                let next = await sampler.sample()
+                guard !Task.isCancelled else { return }
+                connectionSpeeds = next
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
         }
     }
 }

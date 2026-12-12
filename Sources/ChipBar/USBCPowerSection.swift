@@ -1,15 +1,18 @@
 import SwiftUI
+import ChipBarCore
 
 /// Compact, source-aware display of independently measured USB-C VBUS power.
 /// The power bars share ChipBar's cyan/blue palette; link capacity is never
 /// presented as an achieved speed.
 struct USBCPowerSection: View {
     let snapshot: USBCPowerSnapshot
+    let speeds: [ConnectionSpeed]
     @State private var showsOtherPorts = false
 
     private var active: [USBCPortMeasurement] { snapshot.sourcingPorts }
+    private var connected: [USBCPortMeasurement] { snapshot.ports.filter { $0.isConnected || $0.isSourcing } }
     private var others: [USBCPortMeasurement] {
-        snapshot.ports.filter { !$0.isSourcing }
+        snapshot.ports.filter { !$0.isConnected && !$0.isSourcing }
     }
 
     var body: some View {
@@ -67,9 +70,10 @@ struct USBCPowerSection: View {
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(Array(active.enumerated()), id: \.element.id) { index, port in
+            ForEach(Array(connected.enumerated()), id: \.element.id) { index, port in
                 USBCPortRow(port: port, tint: USBCFormat.tint(index),
-                            devices: snapshot.devices.filter { $0.portID == port.id })
+                            devices: snapshot.devices.filter { $0.portID == port.id },
+                            speeds: speeds.filter { $0.portID == port.id })
             }
 
             if !others.isEmpty {
@@ -93,7 +97,8 @@ struct USBCPowerSection: View {
                         VStack(alignment: .leading, spacing: 10) {
                             ForEach(others) { port in
                                 USBCPortRow(port: port, tint: .secondary,
-                                            devices: snapshot.devices.filter { $0.portID == port.id })
+                                            devices: snapshot.devices.filter { $0.portID == port.id },
+                                            speeds: speeds.filter { $0.portID == port.id })
                             }
                         }
                         .padding(.top, 10)
@@ -103,6 +108,24 @@ struct USBCPowerSection: View {
         }
         .padding(12)
         .glassTile(radius: 26)
+
+    }
+}
+
+struct ConnectionRateRow: View {
+    let link: ConnectionSpeed
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(link.name == link.id ? link.id : "\(link.name) · \(link.id)")
+                .font(.caption.weight(.medium))
+            HStack(spacing: 12) {
+                Text(ChipBarLocale.choose(link.disk ? "Read" : "Receive", link.disk ? "读取" : "接收") + " " + NetworkRate.text(link.incoming))
+                Text(ChipBarLocale.choose(link.disk ? "Write" : "Send", link.disk ? "写入" : "发送") + " " + NetworkRate.text(link.outgoing))
+            }
+            .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -110,6 +133,7 @@ private struct USBCPortRow: View {
     let port: USBCPortMeasurement
     let tint: Color
     let devices: [USBCDeviceLink]
+    let speeds: [ConnectionSpeed]
     @State private var expanded = false
 
     private var currentSpeed: String {
@@ -167,6 +191,10 @@ private struct USBCPortRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            ForEach(speeds) { link in
+                ConnectionRateRow(link: link).padding(.top, 5)
+            }
 
             USBDisclosureDetails(expanded: expanded) {
                 VStack(alignment: .leading, spacing: 0) {
