@@ -21,10 +21,10 @@ ChipBar is a compact native menu-bar companion for Apple Silicon Macs. It uses S
 | --- | --- |
 | **Chip & CPU / GPU** | CPU, GPU and ANE power when available; chip power history, load rings, per-core activity |
 | **Memory & cooling** | Used memory, macOS memory-pressure status, CPU temperature and actual fan RPM |
-| **Power & USB-C** | Internal power flow, power source and available USB-C output measurements |
+| **Power & USB-C** | Internal power flow, USB-C port standards, rated and negotiated speeds, live transfers, voltage, current and output power |
 | **Storage & network** | Internal/external disk space, read/write throughput and network transfer rates |
 | **External NVMe SSD** | Optional SMART temperature and status where the device and enclosure support it |
-| **App activity** | Process CPU/GPU/ANE-accounting information when available; missing data stays unknown |
+| **App activity** | Click CPU, GPU, memory or ANE to see the top five entries. Click another resource to switch or the same one to close. ANE shows memory attributed to each process. |
 | **Widgets** | Native macOS WidgetKit dashboard and storage widgets, refreshed within system budgets |
 
 Sample intervals are configurable at **1, 2, 5 or 10 seconds** for macmon-backed metrics. The live power chart keeps approximately ten minutes in memory; this release **does not** provide persistent seven-day history or threshold notifications. Measurements may be unavailable on some chip/macOS combinations; unsupported values are not fabricated.

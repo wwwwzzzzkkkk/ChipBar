@@ -114,7 +114,7 @@ def prepare(requested):
         raise ValueError("origin 不是 ChipBar 发布仓库。")
     run("git", "fetch", "origin", RELEASE_BRANCH, "--tags")
     if run("git", "rev-parse", "HEAD", capture=True) != run("git", "rev-parse", f"origin/{RELEASE_BRANCH}", capture=True):
-        raise ValueError("请先同步并上传 chipbar 分支，再发版。")
+        raise ValueError("请先同步并上传 main 分支，再发版。")
     version = next_version(current_version(), requested)
     tag = f"{TAG_PREFIX}{version}"
     if subprocess.run(["git", "show-ref", "--verify", "--quiet", f"refs/tags/{tag}"], cwd=ROOT).returncode == 0:

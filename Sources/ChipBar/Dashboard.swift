@@ -59,8 +59,6 @@ final class DashboardState: ObservableObject {
     @Published var chartMetric: PowerMetric = .total
     @Published var powerHistorySelection: PowerHistorySelection?
     @Published var showSettings = false
-    @Published var showApplications = CommandLine.arguments.contains("--apps")
-    @Published var applicationsExpansion = CommandLine.arguments.contains("--apps") ? 1.0 : 0.0
     @Published var showSSDDetails = CommandLine.arguments.contains("--ssd-details")
     @Published var showSystemDetails = CommandLine.arguments.contains("--system-details")
         || CommandLine.arguments.contains("--ssd-details")
@@ -75,7 +73,6 @@ final class DashboardState: ObservableObject {
     /// preferences (refresh interval, menu items and SSD monitoring) remain.
     /// Dedicated -- QA flags are preserved for screenshot/interaction tests.
     func resetForOpening(arguments: [String] = CommandLine.arguments) {
-        let apps = arguments.contains("--apps")
         let ssd = arguments.contains("--ssd-details")
         let system = arguments.contains("--system-details") || ssd
             || arguments.contains("--ssd-disclosure-only")
@@ -84,18 +81,22 @@ final class DashboardState: ObservableObject {
         sidePanel = nil
         selectedExternalVolumeID = nil
         showSettings = false
-        showApplications = apps
-        applicationsExpansion = apps ? 1 : 0
         showSSDDetails = ssd
         ssdExpansion = ssd ? 1 : 0
         showSystemDetails = system
         ssdDetailsHeight = 0
         applicationMetric = arguments.contains("--apps-gpu") ? .gpu :
             arguments.contains("--apps-ane") ? .ane : .cpu
+        if arguments.contains("--apps") { sidePanel = .applications }
     }
-    func toggleApplications() {
-        showApplications.toggle()
-        applicationsExpansion = showApplications ? 1 : 0
+    func toggleApplications(_ metric: ApplicationResource) {
+        if sidePanel == .applications && applicationMetric == metric {
+            sidePanel = nil
+            return
+        }
+        applicationMetric = metric
+        // Keep the same window and sampler alive when changing resources.
+        if sidePanel != .applications { sidePanel = .applications }
     }
     func togglePowerHistory(_ selection: PowerHistorySelection? = nil) {
         if sidePanel == .powerHistory {
@@ -290,26 +291,32 @@ struct Dashboard: View {
         case .powerTrend:
             hero
         case .cpu:
-            DashboardRunway(
-                title: "CPU", percentage: monitor.connected ? monitor.sample?.cpuUtilization : nil,
-                color: Color(red: 0.36, green: 0.62, blue: 1.0),
-                subtitle: wattage(monitor.connected ? monitor.sample?.cpu : nil),
-                detail: temperatureSummary(monitor.connected ? monitor.sample?.cpuTemperature : nil),
-                active: monitor.dashboardVisible && !monitor.paused && !monitor.sleeping)
+            resourceButton(.cpu) {
+                DashboardRunway(
+                    title: "CPU", percentage: monitor.connected ? monitor.sample?.cpuUtilization : nil,
+                    color: Color(red: 0.36, green: 0.62, blue: 1.0),
+                    subtitle: wattage(monitor.connected ? monitor.sample?.cpu : nil),
+                    detail: temperatureSummary(monitor.connected ? monitor.sample?.cpuTemperature : nil),
+                    active: monitor.dashboardVisible && !monitor.paused && !monitor.sleeping)
+            }
         case .gpu:
-            DashboardRunway(
-                title: "GPU", percentage: monitor.connected ? monitor.sample?.gpuUtilization : nil,
-                color: Color(red: 0.69, green: 0.56, blue: 0.99),
-                subtitle: wattage(monitor.connected ? monitor.sample?.gpu : nil),
-                detail: temperatureSummary(monitor.connected ? monitor.sample?.gpuTemperature : nil),
-                active: monitor.dashboardVisible && !monitor.paused && !monitor.sleeping)
+            resourceButton(.gpu) {
+                DashboardRunway(
+                    title: "GPU", percentage: monitor.connected ? monitor.sample?.gpuUtilization : nil,
+                    color: Color(red: 0.69, green: 0.56, blue: 0.99),
+                    subtitle: wattage(monitor.connected ? monitor.sample?.gpu : nil),
+                    detail: temperatureSummary(monitor.connected ? monitor.sample?.gpuTemperature : nil),
+                    active: monitor.dashboardVisible && !monitor.paused && !monitor.sleeping)
+            }
         case .memory:
-            DashboardRunway(
-                title: "内存", percentage: monitor.connected ? monitor.sample?.memory?.usedPercent : nil,
-                color: MemoryPressureRingStyle.tint(for: monitor.memoryPressure),
-                subtitle: memoryUsedSummary, detail: memoryTotalSummary,
-                pressureStatus: monitor.memoryPressure.title,
-                active: monitor.dashboardVisible && !monitor.paused && !monitor.sleeping)
+            resourceButton(.memory) {
+                DashboardRunway(
+                    title: "内存", percentage: monitor.connected ? monitor.sample?.memory?.usedPercent : nil,
+                    color: MemoryPressureRingStyle.tint(for: monitor.memoryPressure),
+                    subtitle: memoryUsedSummary, detail: memoryTotalSummary,
+                    pressureStatus: monitor.memoryPressure.title,
+                    active: monitor.dashboardVisible && !monitor.paused && !monitor.sleeping)
+            }
         case .cpuCores:
             CPUCoreUsageSection(samplingInterval: monitor.interval,
                                 active: monitor.dashboardVisible && !monitor.paused && !monitor.sleeping,
@@ -317,7 +324,9 @@ struct Dashboard: View {
         case .fan:
             homeFanTile
         case .ane:
-            DashboardANEStrip(power: monitor.sample?.ane, connected: monitor.connected)
+            resourceButton(.ane) {
+                DashboardANEStrip(power: monitor.sample?.ane, connected: monitor.connected)
+            }
         case .storage:
             StorageCapacitySection(state: state)
         case .powerSupply:
@@ -326,8 +335,6 @@ struct Dashboard: View {
                 guard !tileLayout.editing else { return }
                 state.sidePanel = state.sidePanel == .power ? nil : .power
             }
-        case .applications:
-            sidePanelEntry("应用占用", icon: "square.stack.3d.up", kind: .applications)
         case .cluster:
             ClusterOverviewTile(selected: state.sidePanel == .cluster) {
                 guard !tileLayout.editing else { return }
@@ -503,72 +510,24 @@ struct Dashboard: View {
         state.togglePowerHistory(selection)
     }
 
-    @ViewBuilder private var powerCards: some View {
-        HStack(alignment: .top, spacing: 8) {
-            DashboardRunway(
-                title: "CPU", percentage: monitor.connected ? monitor.sample?.cpuUtilization : nil,
-                color: Color(red: 0.36, green: 0.62, blue: 1.0),
-                subtitle: wattage(monitor.connected ? monitor.sample?.cpu : nil),
-                detail: temperatureSummary(monitor.connected ? monitor.sample?.cpuTemperature : nil),
-                active: monitor.dashboardVisible && !monitor.paused && !monitor.sleeping)
-            DashboardRunway(
-                title: "GPU", percentage: monitor.connected ? monitor.sample?.gpuUtilization : nil,
-                color: Color(red: 0.69, green: 0.56, blue: 0.99),
-                subtitle: wattage(monitor.connected ? monitor.sample?.gpu : nil),
-                detail: temperatureSummary(monitor.connected ? monitor.sample?.gpuTemperature : nil),
-                active: monitor.dashboardVisible && !monitor.paused && !monitor.sleeping)
-            DashboardRunway(
-                title: "内存", percentage: monitor.connected ? monitor.sample?.memory?.usedPercent : nil,
-                color: MemoryPressureRingStyle.tint(for: monitor.memoryPressure),
-                subtitle: memoryUsedSummary,
-                detail: memoryTotalSummary,
-                pressureStatus: monitor.memoryPressure.title,
-                active: monitor.dashboardVisible && !monitor.paused && !monitor.sleeping)
-        }
-    }
-
-    private func sidePanelEntry(_ title: String, icon: String,
-                                kind: DashboardSidePanelKind,
-                                trailingValue: Double? = nil) -> some View {
-        let selected = state.sidePanel == kind
+    private func resourceButton<Content: View>(_ metric: ApplicationResource,
+                                               @ViewBuilder content: () -> Content) -> some View {
+        let selected = state.sidePanel == .applications && state.applicationMetric == metric
+        let shape = RoundedRectangle(cornerRadius: DashboardLayout.tileCornerRadius(26, compact: state.compactHome),
+                                     style: .continuous)
         return Button {
-            guard !tileLayout.editing else { return }
-            if kind == .applications && state.sidePanel != .applications {
-                // The sidecar may show five rows without growing the main window.
-                state.showApplications = true
-                state.applicationsExpansion = 1
-            }
-            state.sidePanel = selected ? nil : kind
+            guard !tileLayout.editing, tileLayout.settling == nil else { return }
+            state.toggleApplications(metric)
         } label: {
-            HStack(spacing: 7) {
-                Image(systemName: icon)
-                    .font(.system(size: 13))
-                    .foregroundStyle(accent)
-                Text(ChipBarLocale.localized(title))
-                    .font(.caption.weight(.medium))
-                    .lineLimit(1)
-                Spacer(minLength: 2)
-                if kind == .power {
-                    Text(wattage(trailingValue))
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .foregroundStyle(.primary)
+            content()
+                .contentShape(shape)
+                .overlay {
+                    if selected { shape.strokeBorder(Color.accentColor.opacity(0.8), lineWidth: 1.5) }
                 }
-                Image(systemName: selected ? "chevron.right" : "rectangle.on.rectangle")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 11)
-            .frame(height: state.compactHome ? 39 : 41)
-            .glassTile(radius: 21, tint: selected ? accent.opacity(0.13) : nil,
-                       interactive: true)
-            .contentShape(RoundedRectangle(cornerRadius: DashboardLayout.tileCornerRadius(21, compact: state.compactHome),
-                                           style: .continuous))
         }
         .buttonStyle(ChipBarPressStyle())
-        .accessibilityLabel(ChipBarLocale.choose("\(ChipBarLocale.localized(title)), \(selected ? "collapse" : "expand") in side panel", "\(title)，\(kind == .power ? wattage(trailingValue) : "")，\(selected ? "收起" : "在侧边卡片展开")"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(metric.title)
     }
 
     private func wattage(_ power: Double?) -> String {

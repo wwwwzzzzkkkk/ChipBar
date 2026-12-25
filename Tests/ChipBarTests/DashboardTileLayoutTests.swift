@@ -3,7 +3,7 @@ import Testing
 @testable import ChipBar
 
 struct DashboardTileLayoutTests {
-    @Test func defaultLayoutUsesHalfWidthForUtilityEntrances() {
+    @Test func defaultLayoutUsesFullWidthForCluster() {
         let arrangement = DashboardTileArrangement()
         #expect(arrangement.visible == DashboardTile.allCases)
         #expect(DashboardTile.powerTrend.columns == 6)
@@ -15,14 +15,14 @@ struct DashboardTileLayoutTests {
         #expect(DashboardTile.ane.columns == 3)
         #expect(DashboardTile.storage.columns == 6)
         #expect(DashboardTile.powerSupply.columns == 6)
-        #expect(DashboardTile.applications.columns == 3)
-        #expect(DashboardTile.cluster.columns == 3)
+        #expect(DashboardTile(rawValue: "applications") == nil)
+        #expect(DashboardTile.cluster.columns == 6)
     }
 
     @Test func corruptOrOldPreferencesCannotLoseModulesOrDuplicateTiles() {
         let arrangement = DashboardTileArrangement(
-            savedOrder: ["gpu", "gpu", "usbOutput", "unknown", "cpu"],
-            savedHidden: ["ane", "ane", "unknown"])
+            savedOrder: ["gpu", "applications", "gpu", "usbOutput", "unknown", "cpu"],
+            savedHidden: ["ane", "applications", "ane", "unknown"])
         #expect(arrangement.order.count == DashboardTile.allCases.count)
         #expect(Set(arrangement.order).count == DashboardTile.allCases.count)
         #expect(arrangement.order.prefix(2) == [.gpu, .cpu])
@@ -35,9 +35,9 @@ struct DashboardTileLayoutTests {
         #expect(arrangement.visible[1] == .memory)
         #expect(arrangement.visible[2] == .cpu)
         #expect(arrangement.visible[3] == .gpu)
-        arrangement.move(.powerTrend, before: .applications)
+        arrangement.move(.powerTrend, before: .powerSupply)
         #expect(arrangement.visible.last == .cluster)
-        #expect(arrangement.visible[arrangement.visible.count - 2] == .applications)
+        #expect(arrangement.visible[arrangement.visible.count - 2] == .powerSupply)
         #expect(arrangement.visible[arrangement.visible.count - 3] == .powerTrend)
     }
 

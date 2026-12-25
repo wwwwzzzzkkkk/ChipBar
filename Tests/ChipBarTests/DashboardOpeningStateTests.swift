@@ -45,8 +45,6 @@ import ChipBarCore
         state.selectedExternalVolumeID = "/Volumes/Zark"
         state.chartMetric = .cpu
         state.showSettings = true
-        state.showApplications = true
-        state.applicationsExpansion = 1
         state.showSSDDetails = true
         state.ssdExpansion = 1
         state.showSystemDetails = true
@@ -59,8 +57,7 @@ import ChipBarCore
         #expect(state.selectedExternalVolumeID == nil)
         #expect(state.chartMetric == .total)
         #expect(!state.showSettings)
-        #expect(!state.showApplications)
-        #expect(state.applicationsExpansion == 0)
+        #expect(state.sidePanel != .applications)
         #expect(!state.showSSDDetails)
         #expect(state.ssdExpansion == 0)
         #expect(!state.showSystemDetails)
@@ -68,14 +65,21 @@ import ChipBarCore
         #expect(state.applicationMetric == .cpu)
     }
 
-    @Test func sidecardApplicationDisclosureUpdatesBothLayoutAndState() {
+    @Test func resourceTilesSwitchInPlaceAndRepeatClickCloses() {
         let state = DashboardState()
-        state.toggleApplications()
-        #expect(state.showApplications)
-        #expect(state.applicationsExpansion == 1)
-        state.toggleApplications()
-        #expect(!state.showApplications)
-        #expect(state.applicationsExpansion == 0)
+        state.sidePanel = .power
+        var updates = 0
+        let subscription = state.$sidePanel.dropFirst().sink { _ in updates += 1 }
+        withExtendedLifetime(subscription) {
+            for metric in ApplicationResource.allCases {
+                state.toggleApplications(metric)
+                #expect(state.applicationMetric == metric)
+                #expect(state.sidePanel == .applications)
+            }
+            #expect(updates == 1)
+            state.toggleApplications(.ane)
+            #expect(state.sidePanel == nil)
+        }
     }
 
     @Test func powerHistoryEntryTogglesAndReopeningUsesTheNewSelection() {
@@ -129,15 +133,14 @@ import ChipBarCore
     @Test func screenshotsKeepTheirExplicitQAOverrides() {
         let state = DashboardState()
         state.resetForOpening(arguments: ["ChipBar", "--apps", "--ssd-details", "--apps-gpu"])
-        #expect(state.showApplications)
-        #expect(state.applicationsExpansion == 1)
+        #expect(state.sidePanel == .applications)
         #expect(state.showSSDDetails)
         #expect(state.ssdExpansion == 1)
         #expect(state.showSystemDetails)
         #expect(state.applicationMetric == .gpu)
 
         state.resetForOpening(arguments: ["ChipBar", "--system-details", "--apps-ane"])
-        #expect(!state.showApplications)
+        #expect(state.sidePanel != .applications)
         #expect(!state.showSSDDetails)
         #expect(state.showSystemDetails)
         #expect(state.applicationMetric == .ane)

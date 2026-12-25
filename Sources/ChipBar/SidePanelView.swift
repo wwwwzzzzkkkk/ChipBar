@@ -323,7 +323,7 @@ struct DashboardSidePanelView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "square.stack.3d.up")
                         .foregroundStyle(Color(red: 0.22, green: 0.65, blue: 0.79))
-                    Text("应用占用").font(.headline)
+                    Text(state.applicationMetric.title).font(.headline)
                     Spacer(minLength: 0)
                     Button(action: close) {
                         Image(systemName: "xmark")
@@ -334,8 +334,7 @@ struct DashboardSidePanelView: View {
                     .accessibilityLabel("关闭侧边卡片")
                 }
                 .frame(height: 28)
-                ApplicationUsageSection(monitor: monitor, state: state,
-                                        showsDisclosure: false)
+                ApplicationUsageSection(monitor: monitor, state: state)
             case .power:
                 PowerSupplyDetailView(monitor: monitor,
                                       active: !monitor.paused && !monitor.sleeping,

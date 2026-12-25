@@ -5,13 +5,11 @@ import SystemConfiguration
 
 struct ConnectionSpeed: Identifiable, Sendable {
     let id: String
-    let name: String
+    let displayName: String
     let portID: String?
     let disk: Bool
     let incoming: Double?
     let outgoing: Double?
-    /// Only connections with an identifiable user-facing purpose appear by default.
-    var displayName: String? = nil
 }
 
 /// Scoped to the visible port list. Each row has its own counter baseline.
@@ -21,16 +19,8 @@ actor ConnectionSpeedSampler {
 
     func sample() async -> [ConnectionSpeed] {
         let disks = await diskSampler.sampleAll(includeVolumes: true)
-        let counters = NetworkMonitor.counters(allInterfaces: true) ?? [:]
-        _ = network.update(counters, at: ProcessInfo.processInfo.systemUptime)
         let sockets = PortTopology.controllerSockets()
         let prefs = SCPreferencesCreate(nil, "ChipBar" as CFString, nil)
-        var names: [String: String] = [:]
-        for interface in SCNetworkInterfaceCopyAll() as! [SCNetworkInterface] {
-            if let id = SCNetworkInterfaceGetBSDName(interface) as String? {
-                names[id] = SCNetworkInterfaceGetLocalizedDisplayName(interface) as String?
-            }
-        }
         let store = SCDynamicStoreCreate(nil, "ChipBar" as CFString, nil, nil)
         var displayNames: [String: String] = [:]
         if let prefs, let set = SCNetworkSetCopyCurrent(prefs),
@@ -40,7 +30,6 @@ actor ConnectionSpeedSampler {
                       let label = SCNetworkServiceGetName(service) as String? else { continue }
                 let type = SCNetworkInterfaceGetInterfaceType(interface) as String?
                 if let id = SCNetworkInterfaceGetBSDName(interface) as String? {
-                    names[id] = label
                     let linkKey = SCDynamicStoreKeyCreateNetworkInterfaceEntity(nil, kSCDynamicStoreDomainState,
                                                                                 id as CFString, kSCEntNetLink)
                     let link = store.flatMap { SCDynamicStoreCopyValue($0, linkKey) as? [String: Any] }
@@ -67,14 +56,13 @@ actor ConnectionSpeedSampler {
                 }
             }
         }
-        var ports: [String: String] = [:]
-        for id in counters.keys {
-            ports[id] = PortTopology.port(forBSDName: id, sockets: sockets)
-        }
+        // Resolve physical paths only for visible links or a live bridge member.
+        var bridgePorts: [String: String] = [:]
+        let counters = NetworkMonitor.counters(allInterfaces: true) ?? [:]
         if let prefs, let bridges = SCPreferencesPathGetValue(prefs, "/VirtualNetworkInterfaces/Bridge" as CFString) as? [String: [String: Any]],
            let store {
             for (bridge, config) in bridges {
-                guard let members = config["Interfaces"] as? [String] else { continue }
+                guard counters[bridge] != nil, let members = config["Interfaces"] as? [String] else { continue }
                 var active: [String: Bool] = [:]
                 for member in members {
                     let key = SCDynamicStoreKeyCreateNetworkInterfaceEntity(nil, kSCDynamicStoreDomainState,
@@ -82,45 +70,44 @@ actor ConnectionSpeedSampler {
                     let link = SCDynamicStoreCopyValue(store, key) as? [String: Any]
                     active[member] = link?[kSCPropNetLinkActive as String] as? Bool
                 }
-                if counters[bridge] != nil {
-                    for member in members { displayNames.removeValue(forKey: member) }
-                    let options = config["Options"] as? [String: Any]
-                    if active.values.contains(true) {
-                        displayNames[bridge] = options?["__AUTO__"] as? String == "thunderbolt-bridge"
-                            ? ChipBarLocale.choose("Mac-to-Mac via Thunderbolt", "Mac 间雷雳传输")
-                            : ChipBarLocale.choose("Bridged network", "桥接网络")
-                    }
+                for member in members { displayNames.removeValue(forKey: member) }
+                guard active.values.contains(true) else { continue }
+                let options = config["Options"] as? [String: Any]
+                displayNames[bridge] = options?["__AUTO__"] as? String == "thunderbolt-bridge"
+                    ? ChipBarLocale.choose("Mac-to-Mac via Thunderbolt", "Mac 间雷雳传输")
+                    : ChipBarLocale.choose("Bridged network", "桥接网络")
+                bridgePorts[bridge] = Self.bridgePort(members: members, active: active) {
+                    PortTopology.port(forBSDName: $0, sockets: sockets)
                 }
-                ports[bridge] = Self.bridgePort(members: members, active: active, ports: ports)
             }
         }
+        let visible = counters.filter { displayNames[$0.key] != nil }
+        _ = network.update(visible, at: ProcessInfo.processInfo.systemUptime)
         var rows = disks.external.sorted().map { id in
             let volumes = disks.volumes[id, default: []].map(\.name).joined(separator: "、")
             let name = volumes.isEmpty ? disks.deviceNames[id] ?? id : volumes
             let rate = disks.rates[id]
-            return ConnectionSpeed(id: id, name: name, portID: PortTopology.port(forBSDName: id, sockets: sockets),
+            let title = ChipBarLocale.choose("External drive", "外接硬盘")
+                + (name.isEmpty || name == id ? "" : " · " + name)
+            return ConnectionSpeed(id: id, displayName: title, portID: PortTopology.port(forBSDName: id, sockets: sockets),
                                    disk: true, incoming: rate.map { $0.readMB * 1_000_000 },
-                                   outgoing: rate.map { $0.writeMB * 1_000_000 },
-                                   displayName: ChipBarLocale.choose("External drive", "外接硬盘")
-                                       + (name.isEmpty || name == id ? "" : " · " + name))
+                                   outgoing: rate.map { $0.writeMB * 1_000_000 })
         }
-        let ordered = counters.keys.sorted { lhs, rhs in
-            if (names[lhs] != nil) != (names[rhs] != nil) { return names[lhs] != nil }
-            return lhs.localizedStandardCompare(rhs) == .orderedAscending
-        }
-        for id in ordered {
+        for id in visible.keys.sorted() {
+            guard let title = displayNames[id] else { continue }
             let rate = network.interfaceRates[id]
-            rows.append(ConnectionSpeed(id: id, name: names[id] ?? id, portID: ports[id],
-                                        disk: false, incoming: rate?.download, outgoing: rate?.upload, displayName: displayNames[id]))
+            let port = bridgePorts[id] ?? PortTopology.port(forBSDName: id, sockets: sockets)
+            rows.append(ConnectionSpeed(id: id, displayName: title, portID: port,
+                                        disk: false, incoming: rate?.download, outgoing: rate?.upload))
         }
         return rows
     }
 
     /// A bridge total belongs to one cable only when every member's state is known.
-    static func bridgePort(members: [String], active: [String: Bool], ports: [String: String]) -> String? {
+    static func bridgePort(members: [String], active: [String: Bool], resolve: (String) -> String?) -> String? {
         guard members.allSatisfy({ active[$0] != nil }) else { return nil }
         let live = members.filter { active[$0] == true }
-        return live.count == 1 ? ports[live[0]] : nil
+        return live.count == 1 ? resolve(live[0]) : nil
     }
 }
 

@@ -35,7 +35,7 @@ struct ApplicationUsageHistory {
         frames.append(Frame(date: date,
                             cpu: includesCPU ? Self.topApps(apps, by: \.cpuPercent) : [],
                             memory: Self.topApps(apps) {
-                                ApplicationMemoryDisplay.validatedBytes($0.physicalBytes).map(Double.init)
+                                ApplicationMemoryDisplay.validatedBytes($0.physicalBytes).map { Double($0) }
                             },
                             cpuReadings: cpuReadings))
         if frames.count > maximumFrames {

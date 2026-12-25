@@ -95,9 +95,6 @@ enum StatusPanelMotion {
     private var navigationToken = UUID()
     private var resetScrollForPage = false
     private struct DisclosureTransition {
-        let start: (applications: Double, ssd: Double)
-        let target: (applications: Double, ssd: Double)
-        let began: TimeInterval
         let collapsedDocumentHeight: CGFloat
         let token: UUID
     }
@@ -281,7 +278,7 @@ enum StatusPanelMotion {
         // must never resize the original menu or invalidate Home's layout cache.
         disclosureSubscription = dashboardState.$showSSDDetails.dropFirst()
             .sink { [weak self] ssd in
-                self?.animateDisclosure(applications: false, ssd: ssd)
+                self?.animateDisclosure(ssd: ssd)
             }
         sidePanelSubscription = dashboardState.$sidePanel.dropFirst()
             .sink { [weak self] side in
@@ -377,10 +374,8 @@ enum StatusPanelMotion {
         resetScrollForPage = false
     }
 
-    private func animateDisclosure(applications: Bool, ssd: Bool) {
-        let target = (applications: applications ? 1.0 : 0.0,
-                      ssd: ssd ? 1.0 : 0.0)
-        let start = currentDisclosureValues()
+    private func animateDisclosure(ssd: Bool) {
+        let target = ssd ? 1.0 : 0.0
         guard dashboardMounted, panelRequestedVisible, !dashboardState.showSettings,
               !dashboardState.showSystemDetails,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
@@ -388,12 +383,11 @@ enum StatusPanelMotion {
             if dashboardState.showSystemDetails &&
                 !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 withAnimation(ChipBarMotion.disclosure) {
-                    dashboardState.ssdExpansion = target.ssd
+                    dashboardState.ssdExpansion = target
                 }
             } else {
-                dashboardState.ssdExpansion = target.ssd
+                dashboardState.ssdExpansion = target
             }
-            dashboardState.applicationsExpansion = target.applications
             if dashboardMounted {
                 hostingView.needsLayout = true
                 refresh()
@@ -404,25 +398,21 @@ enum StatusPanelMotion {
         let collapsedHeight = disclosureTransition?.collapsedDocumentHeight
             ?? DisclosurePanelSizing.collapsedDocumentHeight(
                 measuredHeight: measuredHeight,
-                applications: dashboardState.applicationsExpansion,
                 ssd: dashboardState.ssdExpansion,
                 ssdDetailsHeight: dashboardState.ssdDetailsHeight)
         let targetDocumentHeight = DisclosurePanelSizing.expandedDocumentHeight(
             collapsedHeight: collapsedHeight,
-            applications: target.applications, ssd: target.ssd,
+            ssd: target,
             ssdDetailsHeight: dashboardState.ssdDetailsHeight)
         let targetHeight = min(maximumHeight, targetDocumentHeight)
         let token = UUID()
-        disclosureTransition = DisclosureTransition(start: start, target: target,
-            began: ProcessInfo.processInfo.systemUptime,
-            collapsedDocumentHeight: collapsedHeight, token: token)
+        disclosureTransition = DisclosureTransition(collapsedDocumentHeight: collapsedHeight, token: token)
         withAnimation(.timingCurve(0.42, 0, 0.58, 1, duration: DashboardMotion.duration)) {
-            dashboardState.applicationsExpansion = target.applications
-            dashboardState.ssdExpansion = target.ssd
+            dashboardState.ssdExpansion = target
         }
         if navigationViewportHeight != nil { navigationViewportHeight = targetHeight }
         // Grow the scroll document ahead of the glass window so the additional
-        // application rows never get clipped, then compact it only after the
+        // SSD details never get clipped, then compact it only after the
         // window has settled. This also avoids a second resize at completion.
         let documentSize = NSSize(width: DashboardLayout.width,
             height: max(hostingView.frame.height, targetDocumentHeight))
@@ -459,18 +449,6 @@ enum StatusPanelMotion {
             disclosureTransition = nil
             refresh()
         }
-    }
-
-    private func currentDisclosureValues() -> (applications: Double, ssd: Double) {
-        guard let transition = disclosureTransition else {
-            return (dashboardState.applicationsExpansion, dashboardState.ssdExpansion)
-        }
-        let t = min(1, max(0, (ProcessInfo.processInfo.systemUptime - transition.began) / DashboardMotion.duration))
-        let eased = DisclosurePanelSizing.easeInOutProgress(t)
-        return (
-            transition.start.applications + (transition.target.applications - transition.start.applications) * eased,
-            transition.start.ssd + (transition.target.ssd - transition.start.ssd) * eased
-        )
     }
 
     private func installDismissalHandlers() {
@@ -1202,7 +1180,7 @@ enum StatusPanelMotion {
         func toggleDetail() {
             if systemOnly { dashboardState.showSystemDetails.toggle() }
             else if ssdOnly { dashboardState.showSSDDetails.toggle() }
-            else { dashboardState.toggleApplications() }
+            else { dashboardState.toggleApplications(.cpu) }
         }
         do {
             try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
@@ -1217,7 +1195,7 @@ enum StatusPanelMotion {
                                "chipbarActive": NSApplication.shared.isActive,
                                "hostingY": hostingView.frame.origin.y, "hostingHeight": hostingView.frame.height,
                                "clipY": scrollView.contentView.bounds.origin.y, "flipped": hostingView.isFlipped,
-                               "applicationsExpansion": dashboardState.applicationsExpansion,
+                               "applicationsVisible": dashboardState.sidePanel == .applications,
                                "settingsScreen": dashboardState.showSettings,
                                "systemDetails": dashboardState.showSystemDetails,
                                "ssdExpansion": dashboardState.ssdExpansion,

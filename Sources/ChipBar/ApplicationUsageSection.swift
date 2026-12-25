@@ -1,15 +1,49 @@
 import SwiftUI
 import ChipBarCore
 
-enum ApplicationResource: String, CaseIterable, Identifiable {
-    case cpu = "CPU", gpu = "GPU", memory = "内存", ane = "ANE"
-    var id: String { rawValue }
+enum ApplicationResource: CaseIterable {
+    case cpu, gpu, memory, ane
+
+    var title: String {
+        switch self {
+        case .cpu: return ChipBarLocale.choose("CPU by app", "CPU 应用占用")
+        case .gpu: return ChipBarLocale.choose("GPU time by app", "GPU 应用占用")
+        case .memory: return ChipBarLocale.choose("Memory by app", "应用内存占用")
+        case .ane: return ChipBarLocale.choose("ANE memory by app", "应用 ANE 记账内存")
+        }
+    }
+
+    static let rowLimit = 5
+
+    // Keep just the visible rows, including a stable tie-breaker for equal readings.
+    func topRows(_ rows: [ApplicationActivityRow]) -> [ApplicationActivityRow] {
+        var top: [(row: ApplicationActivityRow, score: Double)] = []
+        for row in rows {
+            guard let score = value(row), score.isFinite, score >= 0,
+                  self != .ane || score > 0 else { continue }
+            let index = top.firstIndex {
+                score > $0.score || (score == $0.score && row.id < $0.row.id)
+            } ?? top.count
+            guard index < Self.rowLimit else { continue }
+            top.insert((row, score), at: index)
+            if top.count > Self.rowLimit { top.removeLast() }
+        }
+        return top.map(\.row)
+    }
+
+    func value(_ row: ApplicationActivityRow) -> Double? {
+        switch self {
+        case .cpu: return row.cpuPercent
+        case .gpu: return row.gpuPercent
+        case .memory: return ApplicationMemoryDisplay.validatedBytes(row.physicalBytes).map { Double($0) }
+        case .ane: return row.neuralBytes.map { Double($0) }
+        }
+    }
 }
 
 struct ApplicationUsageSection: View {
     @ObservedObject var monitor: Monitor
     @ObservedObject var state: DashboardState
-    var showsDisclosure = true
     @StateObject private var activity = ApplicationActivityModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appAction: AppAction?
@@ -55,14 +89,6 @@ struct ApplicationUsageSection: View {
 
     private var rankingCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if showsDisclosure {
-                if #available(macOS 14.0, *) {
-                    disclosureButton.focusEffectDisabled()
-                } else {
-                    disclosureButton
-                }
-            }
-            ApplicationMetricSelector(selection: $state.applicationMetric)
             ZStack(alignment: .topLeading) {
                 ranking(for: state.applicationMetric)
                     .id(state.applicationMetric)
@@ -70,7 +96,7 @@ struct ApplicationUsageSection: View {
                         .asymmetric(insertion: .opacity.combined(with: .offset(y: -8)),
                                     removal: .opacity))
             }
-            .frame(height: 84 + (showsDisclosure ? 56 * state.applicationsExpansion : 0), alignment: .topLeading)
+            .frame(height: CGFloat(ApplicationResource.rowLimit * 28), alignment: .topLeading)
             .clipped()
             .animation(ChipBarMotion.optional(SidePanelNavigationMotion.animation(opening: true),
                                               reduceMotion: reduceMotion), value: state.applicationMetric)
@@ -92,28 +118,11 @@ struct ApplicationUsageSection: View {
         .glassTile(radius: 20)
     }
 
-    private var disclosureButton: some View {
-        Button {
-            withAnimation(reduceMotion ? nil : ChipBarMotion.disclosure) {
-                state.toggleApplications()
-            }
-        } label: {
-            HStack {
-                Text("应用占用").font(.subheadline.weight(.medium))
-                Spacer()
-                Text(state.showApplications ? "收起" : "更多").font(.caption)
-                Image(systemName: "chevron.down").font(.caption2)
-                    .rotationEffect(.degrees(180 * state.applicationsExpansion))
-            }.contentShape(Rectangle())
-        }.buttonStyle(ChipBarPressStyle())
-            .accessibilityLabel(state.showApplications ? "收起为前三名应用" : "查看前五名应用及指标说明")
-    }
-
     @ViewBuilder private func ranking(for metric: ApplicationResource) -> some View {
         if monitor.paused || monitor.sleeping {
             message("应用占用采样已暂停", symbol: "pause.circle")
         } else if let snapshot = activeMenu?.snapshot ?? activity.snapshot, metric != .gpu || snapshot.gpuSampled {
-            let rows = rankedRows(snapshot, metric: metric)
+            let rows = metric.topRows(snapshot.rows)
             if !rows.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
@@ -141,9 +150,7 @@ struct ApplicationUsageSection: View {
                                     .fill(Color.accentColor.opacity(0.13))
                             }
                         }
-                        .opacity(index < 3 ? 1 : state.applicationsExpansion)
                         .accessibilityElement(children: .contain)
-                        .accessibilityHidden(!state.showApplications && index >= 3)
                     }
                 }
             } else {
@@ -281,33 +288,15 @@ struct ApplicationUsageSection: View {
         }
     }
 
-    private func rankedRows(_ snapshot: ActivitySnapshot, metric: ApplicationResource) -> [ApplicationActivityRow] {
-        Array(snapshot.rows.filter {
-            (value($0, metric: metric) ?? -1) > (metric == .ane || metric == .memory ? 0 : -1)
-        }
-            .sorted {
-                let lhs = value($0, metric: metric) ?? 0, rhs = value($1, metric: metric) ?? 0
-                return lhs == rhs ? $0.id < $1.id : lhs > rhs
-            }.prefix(showsDisclosure ? 5 : 3))
-    }
-
-    private func value(_ row: ApplicationActivityRow, metric: ApplicationResource) -> Double? {
-        switch metric {
-        case .cpu: return row.cpuPercent
-        case .gpu: return row.gpuPercent
-        case .memory: return ApplicationMemoryDisplay.validatedBytes(row.physicalBytes).map(Double.init)
-        case .ane: return row.neuralBytes.map(Double.init)
-        }
-    }
-
     private func formatted(_ row: ApplicationActivityRow, metric: ApplicationResource) -> String {
-        guard let number = value(row, metric: metric) else { return "—" }
+        guard let number = metric.value(row) else { return "—" }
         switch metric {
         case .cpu, .gpu: return String(format: "%.1f%%", number)
         case .memory:
             return ApplicationMemoryDisplay.text(bytes: row.physicalBytes,
                                                   approximate: row.memoryIsRSSApproximation)
         case .ane:
+            if number < 1_000 { return "\(Int(number)) B" }
             if number >= 1_000_000_000 { return String(format: "%.2f GB", number / 1_000_000_000) }
             if number >= 1_000_000 { return String(format: "%.1f MB", number / 1_000_000) }
             return String(format: "%.1f KB", number / 1_000)

@@ -43,8 +43,36 @@ struct USBCPowerReaderTests {
         #expect(USBCPowerSnapshot(ports: [port("a", watts: 0)]).totalWatts == 0)
     }
 
+    @Test func deviceRatesStayOnTheirOwnLinksAndUnmappedTransfersRemainVisible() {
+        let snapshot = USBCPowerSnapshot(ports: [port("a", watts: 2.5)], devices: [
+            USBCDeviceLink(id: 1, name: "Hub", portID: "a", linkGbps: 10),
+            USBCDeviceLink(id: 2, name: "Mouse", portID: "a", linkGbps: 0.012),
+            USBCDeviceLink(id: 3, name: "Other", portID: "gone", linkGbps: nil)
+        ])
+        let rates = [
+            ConnectionSpeed(id: "disk1", displayName: "SSD", portID: "a", disk: true, incoming: 1200, outgoing: 0),
+            ConnectionSpeed(id: "en0", displayName: "Wi-Fi", portID: nil, disk: false, incoming: 0, outgoing: 0)
+        ]
+        let links = USBConnections(snapshot: snapshot, speeds: rates)
+        #expect(links.devices["a"]?.compactMap(\.linkGbps) == [10, 0.012])
+        #expect(links.active.first?.currentGbps == nil)
+        #expect(links.devices[nil]?.map(\.id) == [3])
+        #expect(links.rates["a"]?.map(\.id) == ["disk1"])
+        #expect(links.rates[nil]?.map(\.id) == ["en0"])
+    }
+
+    @Test func sameNameWithDifferentLinkRatesRemainsDistinct() {
+        let devices = [10.0, 0.48, 10.0].enumerated().map { index, speed in
+            USBCDeviceLink(id: index, name: "Hub", portID: "a", linkGbps: speed)
+        }
+        let groups = USBDeviceGroup.grouped(devices)
+        #expect(groups.map(\.count) == [2, 1])
+        #expect(groups.map(\.id.gbps) == [10, 0.48])
+    }
+
     @Test func linkLabelsKeepCapabilitySeparateFromAchievedRate() {
-        #expect(USBCFormat.speed(nil) == "未提供")
+        #expect(USBCFormat.speed(nil) == ChipBarLocale.choose("Unavailable", "未提供"))
+        #expect(USBCFormat.speed(0.0015) == "1.5 Mb/s")
         #expect(USBCFormat.speed(0.48) == "480 Mb/s")
         #expect(USBCFormat.speed(40) == "40 Gb/s")
         #expect(USBCFormat.watts(nil, precision: 2) == "—")

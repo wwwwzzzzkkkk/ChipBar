@@ -36,17 +36,17 @@ enum DisclosurePanelSizing {
     /// Recover the stable fully-collapsed document height from the last
     /// settled layout. While a panel animation is in progress, keep reusing
     /// that baseline: measuredHeight intentionally does not track each frame.
-    static func collapsedDocumentHeight(measuredHeight: CGFloat, applications: Double,
+    static func collapsedDocumentHeight(measuredHeight: CGFloat,
                                         ssd: Double, ssdDetailsHeight: CGFloat) -> CGFloat {
-        max(0, measuredHeight - CGFloat(applications) * 104
+        max(0, measuredHeight
             - CGFloat(ssd) * max(0, ssdDetailsHeight))
     }
 
     /// Interruption-safe destination. Retarget directly from the same baseline
     /// rather than subtracting from a stale previous window/document height.
-    static func expandedDocumentHeight(collapsedHeight: CGFloat, applications: Double,
+    static func expandedDocumentHeight(collapsedHeight: CGFloat,
                                        ssd: Double, ssdDetailsHeight: CGFloat) -> CGFloat {
-        max(250, collapsedHeight + CGFloat(applications) * 104
+        max(250, collapsedHeight
             + CGFloat(ssd) * max(0, ssdDetailsHeight))
     }
 

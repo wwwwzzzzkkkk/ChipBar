@@ -1,338 +1,208 @@
 import SwiftUI
 import ChipBarCore
 
-/// Compact, source-aware display of independently measured USB-C VBUS power.
-/// The power bars share ChipBar's cyan/blue palette; link capacity is never
-/// presented as an achieved speed.
+/// A device or transfer appears once. Never guess its socket from bus order.
+struct USBConnections {
+    let active: [USBCPortMeasurement]
+    let idle: [USBCPortMeasurement]
+    let devices: [String?: [USBCDeviceLink]]
+    let rates: [String?: [ConnectionSpeed]]
+
+    init(snapshot: USBCPowerSnapshot, speeds: [ConnectionSpeed]) {
+        let ids = Set(snapshot.ports.map(\.id))
+        func known(_ id: String?) -> String? { id.flatMap { ids.contains($0) ? $0 : nil } }
+        let devices = Dictionary(grouping: snapshot.devices) { known($0.portID) }
+        let rates = Dictionary(grouping: speeds) { known($0.portID) }
+        self.devices = devices
+        self.rates = rates
+        func inUse(_ port: USBCPortMeasurement) -> Bool {
+            port.isConnected || port.isSourcing || devices[port.id] != nil || rates[port.id] != nil
+        }
+        active = snapshot.ports.filter(inUse)
+        idle = snapshot.ports.filter { !inUse($0) }
+    }
+}
+
 struct USBCPowerSection: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let snapshot: USBCPowerSnapshot
     let speeds: [ConnectionSpeed]
     @State private var showsOtherPorts = false
-
-    private var active: [USBCPortMeasurement] { snapshot.sourcingPorts }
-    private var connected: [USBCPortMeasurement] { snapshot.ports.filter { $0.isConnected || $0.isSourcing } }
-    private var others: [USBCPortMeasurement] {
-        snapshot.ports.filter { !$0.isConnected && !$0.isSourcing }
-    }
+    @State private var showsUnmappedDevices = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let links = USBConnections(snapshot: snapshot, speeds: speeds)
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "cable.connector")
-                    .foregroundStyle(Color(red: 0.22, green: 0.76, blue: 0.80))
+                Image(systemName: "cable.connector").foregroundStyle(.teal)
                 Text("USB-C 对外供电").font(.caption.weight(.semibold))
-                Spacer(minLength: 4)
-                Text("\(active.count) 个活跃端口")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(USBCFormat.watts(snapshot.totalWatts, precision: 2) + " W")
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
             }
-
-            if snapshot.totalWatts != nil {
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(USBCFormat.watts(snapshot.totalWatts, precision: 2))
-                        .font(.system(size: 27, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                    Text("W")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                    Text(ChipBarLocale.choose("Power to devices", "为设备供电"))
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if active.count > 1, let total = snapshot.totalWatts, total > 0 {
-                GeometryReader { geometry in
-                    HStack(spacing: 2) {
-                        ForEach(active.indices, id: \.self) { index in
-                            let port = active[index]
-                            Capsule()
-                                .fill(USBCFormat.tint(index))
-                                .frame(width: max(0, geometry.size.width *
-                                    CGFloat((port.watts ?? 0) / total) -
-                                    CGFloat(active.count - 1) * 2 / CGFloat(active.count)))
-                        }
-                    }
-                }
-                .frame(height: 5)
-            }
-
             if snapshot.ports.isEmpty {
-                Text("暂未识别到 USB-C 接口")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else if active.isEmpty {
-                Text(snapshot.totalWatts == nil ? "尚无可用的 USB-C 输出功率读数" : "当前无 USB-C 对外供电")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                Text("暂未识别到 USB-C 接口").font(.caption).foregroundStyle(.secondary)
             }
-
-            ForEach(Array(connected.enumerated()), id: \.element.id) { index, port in
-                USBCPortRow(port: port, tint: USBCFormat.tint(index),
-                            devices: snapshot.devices.filter { $0.portID == port.id },
-                            speeds: speeds.filter { $0.portID == port.id })
+            ForEach(links.active) { port in
+                USBCPortRow(port: port, devices: links.devices[port.id] ?? [],
+                            speeds: links.rates[port.id] ?? [])
             }
-
-            if !others.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    Button {
-                        withAnimation(reduceMotion ? nil : SidePanelNavigationMotion.animation(opening: !showsOtherPorts)) {
-                            showsOtherPorts.toggle()
-                        }
-                    } label: {
-                        HStack {
-                            Text(showsOtherPorts ? "收起其他接口" : "其他接口（\(others.count)）")
-                            Spacer()
-                            PowerDisclosureChevron(expanded: showsOtherPorts)
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 3)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    PowerDisclosureDetails(expanded: showsOtherPorts) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(others) { port in
-                                USBCPortRow(port: port, tint: .secondary,
-                                            devices: snapshot.devices.filter { $0.portID == port.id },
-                                            speeds: speeds.filter { $0.portID == port.id })
-                            }
-                        }
-                        .padding(.top, 10)
-                    }
+            if let devices = links.devices[nil] {
+                DisclosureGroup(isExpanded: $showsUnmappedDevices) {
+                    USBDeviceRows(devices: devices)
+                } label: {
+                    Text(ChipBarLocale.format("Unmapped USB devices (%d)", "未关联端口的 USB 设备（%d）", devices.count))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
+                .disclosureGroupStyle(PowerDisclosureStyle())
+            }
+            if !links.idle.isEmpty {
+                DisclosureGroup(isExpanded: $showsOtherPorts) {
+                    ForEach(links.idle) { port in
+                        HStack {
+                            Text(port.label)
+                            Text(port.protocolName).foregroundStyle(.secondary)
+                            Spacer()
+                            Text(USBCFormat.speed(port.maximumGbps))
+                        }
+                        .font(.caption2)
+                    }
+                } label: {
+                    Text(ChipBarLocale.format("Unused ports (%d)", "空闲接口（%d）", links.idle.count))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .disclosureGroupStyle(PowerDisclosureStyle())
             }
         }
         .padding(12)
         .glassTile(radius: 26)
 
-    }
-}
-
-struct ConnectionRateRow: View {
-    let link: ConnectionSpeed
-    var detailed = false
-
-    private var title: String {
-        if !detailed, let displayName = link.displayName { return displayName }
-        return link.name == link.id ? link.id : "\(link.name) · \(link.id)"
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.caption.weight(.medium))
-            Group {
-                if !detailed && link.incoming == 0 && link.outgoing == 0 {
-                    Text(ChipBarLocale.choose(link.disk ? "No disk activity" : "No traffic",
-                                              link.disk ? "暂无读写" : "暂无收发"))
-                } else {
-                    HStack(spacing: 12) {
-                        Text(ChipBarLocale.choose(link.disk ? "Read" : "Received", link.disk ? "读取" : "本机接收") + " " + NetworkRate.text(link.incoming))
-                        Text(ChipBarLocale.choose(link.disk ? "Write" : "Sent", link.disk ? "写入" : "本机发送") + " " + NetworkRate.text(link.outgoing))
-                    }
-                }
+        if let other = links.rates[nil] {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(other.contains(where: \.disk)
+                     ? ChipBarLocale.choose("Other connections", "其他连接")
+                     : ChipBarLocale.choose("Network connections", "网络连接"))
+                    .font(.caption.weight(.semibold))
+                ForEach(other) { link in ConnectionRateRow(link: link) }
             }
-            .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+            .padding(12)
+            .glassTile(radius: 26)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 private struct USBCPortRow: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let port: USBCPortMeasurement
-    let tint: Color
     let devices: [USBCDeviceLink]
     let speeds: [ConnectionSpeed]
-    @State private var expanded = false
-
-    private var currentSpeed: String {
-        if let thunderbolt = port.currentGbps { return USBCFormat.speed(thunderbolt) }
-        return USBCFormat.speed(devices.compactMap(\.linkGbps).max())
-    }
-    private var speedLabel: String {
-        port.currentGbps != nil ? "当前雷雳链路" : "设备链路"
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : SidePanelNavigationMotion.animation(opening: !expanded)) {
-                    expanded.toggle()
-                }
-            } label: {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 6) {
-                        Circle().fill(tint).frame(width: 6, height: 6)
-                        Text(port.label)
-                            .font(.system(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                        Spacer(minLength: 5)
-                        Text(port.watts.map { "\(USBCFormat.watts($0, precision: 2)) W" } ?? "— W")
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                        PowerDisclosureChevron(expanded: expanded)
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(.tertiary)
-                    }
-                    HStack(spacing: 5) {
-                        Text(port.status)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Spacer(minLength: 0)
-                    }
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                }
-                .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                Text(port.label).fontWeight(.semibold)
+                Text(port.protocolName).foregroundStyle(.secondary)
+                Spacer(minLength: 2)
+                Text(USBCFormat.watts(port.watts, precision: 2) + " W")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
             }
-            .buttonStyle(.plain)
-
-            ForEach(speeds) { link in
-                ConnectionRateRow(link: link).padding(.top, 5)
-            }
-
-            PowerDisclosureDetails(expanded: expanded) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Rectangle().fill(Color.primary.opacity(0.10))
-                        .frame(height: 1)
-                        .padding(.vertical, 9)
-                    Text(port.protocolName)
-                        .font(.caption2).frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("接口上限")
-                            .foregroundStyle(.secondary)
-                        Text(USBCFormat.speed(port.maximumGbps))
-                        Spacer(minLength: 4)
-                        Text(speedLabel)
-                            .foregroundStyle(.secondary)
-                        Text(currentSpeed)
-                    }
-                    .font(.system(size: 10, weight: .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
-                    .padding(.bottom, 7)
-                    HStack(spacing: 8) {
-                        valueCard("输出电压", value: port.voltage, unit: "V")
-                        valueCard("输出电流", value: port.current, unit: "A")
-                    }
-                    if !devices.isEmpty {
-                        ForEach(devices.prefix(4)) { device in
-                            HStack(spacing: 7) {
-                                Image(systemName: "externaldrive")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.secondary)
-                                Text(device.name)
-                                    .font(.system(size: 10))
-                                    .lineLimit(1)
-                                Spacer(minLength: 4)
-                                Text(USBCFormat.speed(device.linkGbps))
-                                    .font(.system(size: 10, weight: .medium))
-                            }
-                            .padding(.top, 7)
-                        }
-                    }
+            .font(.caption)
+            HStack {
+                Text(ChipBarLocale.choose("Port max", "规格上限")).foregroundStyle(.secondary)
+                Text(USBCFormat.speed(port.maximumGbps))
+                Spacer()
+                if port.currentGbps != nil || devices.isEmpty {
+                    Text(ChipBarLocale.choose("Current link", "当前连接")).foregroundStyle(.secondary)
+                    Text(USBCFormat.speed(port.currentGbps))
                 }
             }
+            // Hubs can carry several different device links. Never promote
+            // the fastest downstream device to a negotiated upstream rate.
+            USBDeviceRows(devices: devices)
+            HStack {
+                Text(ChipBarLocale.choose("Power output", "对外供电")).foregroundStyle(.secondary)
+                if let voltage = port.voltage, let current = port.current {
+                    Text(String(format: "%.2f V · %.3f A", voltage, current))
+                } else {
+                    Text(ChipBarLocale.choose("Unavailable", "未提供"))
+                }
+            }
+            ForEach(speeds) { link in ConnectionRateRow(link: link) }
         }
+        .font(.caption2)
+        .monospacedDigit()
         .padding(10)
         .background(Color.primary.opacity(0.045),
                     in: RoundedRectangle(cornerRadius: 13, style: .continuous))
     }
+}
 
-    private func valueCard(_ title: String, value: Double?, unit: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 10)).foregroundStyle(.secondary)
-            Text(value.map { String(format: "%.3f %@", $0, unit) } ?? "— \(unit)")
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .monospacedDigit()
+/// Combine repeated hub entries only within the same port and link speed.
+struct USBDeviceGroup: Identifiable {
+    struct Key: Hashable {
+        let name: String
+        let gbps: Double?
+    }
+    let id: Key
+    var count = 1
+
+    static func grouped(_ devices: [USBCDeviceLink]) -> [Self] {
+        var groups: [Self] = []
+        var indices: [Key: Int] = [:]
+        for device in devices {
+            let key = Key(name: device.name, gbps: device.linkGbps)
+            if let index = indices[key] {
+                groups[index].count += 1
+            } else {
+                indices[key] = groups.count
+                groups.append(Self(id: key))
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(9)
-        .background(Color.primary.opacity(0.045),
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        return groups
     }
 }
 
-/// IOKit-reported USB device link speeds. These devices are not attributed to
-/// a physical connector without a verified registry-path association.
-struct USBDeviceLinkSection: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+private struct USBDeviceRows: View {
     let devices: [USBCDeviceLink]
-    @State private var expanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : SidePanelNavigationMotion.animation(opening: !expanded)) {
-                    expanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "cable.connector.horizontal")
-                        .foregroundStyle(.secondary)
-                    Text("已识别 USB 设备")
-                        .font(.caption.weight(.semibold))
-                    Spacer(minLength: 4)
-                    Text("\(devices.count)")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                    PowerDisclosureChevron(expanded: expanded)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                }
-                .contentShape(Rectangle())
+        ForEach(USBDeviceGroup.grouped(devices)) { group in
+            HStack {
+                Text(group.id.name).lineLimit(1).truncationMode(.middle).help(group.id.name)
+                if group.count > 1 { Text("×\(group.count)").foregroundStyle(.secondary) }
+                Spacer(minLength: 4)
+                Text(ChipBarLocale.choose("Link", "设备连接")).foregroundStyle(.secondary)
+                Text(USBCFormat.speed(group.id.gbps)).monospacedDigit()
             }
-            .buttonStyle(.plain)
+            .font(.caption2)
+        }
+    }
+}
 
-            PowerDisclosureDetails(expanded: expanded) {
-                VStack(alignment: .leading, spacing: 9) {
-                    if devices.isEmpty {
-                        Text("暂未识别到 USB 设备")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(devices.prefix(12)) { device in
-                        HStack(spacing: 8) {
-                            Image(systemName: "externaldrive")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(device.name)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .lineLimit(1)
-                                if let portID = device.portID {
-                                    Text(portID.replacingOccurrences(of: "Port-", with: "")
-                                        .replacingOccurrences(of: "@", with: " "))
-                                        .font(.system(size: 9))
-                                        .foregroundStyle(.secondary)
-                                }
-                                if let allocated = device.allocatedWatts {
-                                    Text("USB 分配功率 \(USBCFormat.watts(allocated, precision: 1)) W")
-                                        .font(.system(size: 9))
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer(minLength: 4)
-                            Text(USBCFormat.speed(device.linkGbps))
-                                .font(.system(size: 11, weight: .semibold))
-                                .monospacedDigit()
-                        }
-                        .padding(.vertical, 5)
-                    }
-                }
-                .padding(.top, 9)
+private struct ConnectionRateRow: View {
+    let link: ConnectionSpeed
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                Text(link.displayName).fixedSize()
+                Spacer(minLength: 6)
+                rates.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(link.displayName).lineLimit(1).truncationMode(.middle)
+                rates
             }
         }
-        .padding(12)
-        .glassTile(radius: 26)
+        .font(.caption2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var rates: some View {
+        HStack(spacing: 10) {
+            Text(ChipBarLocale.choose(link.disk ? "Read" : "Rx", link.disk ? "读取" : "接收") + " " + NetworkRate.text(link.incoming))
+            Text(ChipBarLocale.choose(link.disk ? "Write" : "Tx", link.disk ? "写入" : "发送") + " " + NetworkRate.text(link.outgoing))
+        }
+        .monospacedDigit().foregroundStyle(.secondary)
     }
 }
 
@@ -419,18 +289,9 @@ enum USBCFormat {
     }
 
     static func speed(_ gbps: Double?) -> String {
-        guard let gbps, gbps.isFinite, gbps > 0 else { return "未提供" }
-        return gbps < 1
-            ? String(format: "%.0f Mb/s", gbps * 1000)
-            : String(format: "%.0f Gb/s", gbps)
-    }
-
-    static func tint(_ index: Int) -> Color {
-        let colors: [Color] = [
-            Color(red: 0.22, green: 0.77, blue: 0.81),
-            Color(red: 0.38, green: 0.61, blue: 1.0),
-            Color(red: 0.65, green: 0.55, blue: 0.96)
-        ]
-        return colors[index % colors.count]
+        guard let gbps, gbps.isFinite, gbps > 0 else { return ChipBarLocale.choose("Unavailable", "未提供") }
+        let value = gbps < 1 ? gbps * 1000 : gbps
+        let unit = gbps < 1 ? "Mb/s" : "Gb/s"
+        return String(format: "%g %@", value, unit)
     }
 }

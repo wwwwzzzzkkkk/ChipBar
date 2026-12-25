@@ -18,11 +18,6 @@ struct USBCPortMeasurement: Identifiable, Equatable, Sendable {
     let watts: Double?
 
     var isSourcing: Bool { (watts ?? 0) > 0.05 }
-    var status: String {
-        if isSourcing { return "对外供电" }
-        if isConnected { return "已连接 · 无功率读数" }
-        return "未连接"
-    }
 }
 
 struct USBCDeviceLink: Identifiable, Equatable, Sendable {
@@ -31,7 +26,6 @@ struct USBCDeviceLink: Identifiable, Equatable, Sendable {
     /// Physical port, only when an ancestor publishes an explicit UsbIOPort path.
     let portID: String?
     let linkGbps: Double?
-    let allocatedWatts: Double?
 }
 
 struct USBCPowerSnapshot: Equatable, Sendable {
@@ -112,7 +106,7 @@ enum USBCPowerReader {
                            amps: smc?.double("D\(number)JI"))
         }
         let hasSMCUUIDs = channels.contains { $0.uuid != nil }
-        let thunderbolt = thunderboltLinks()
+        let thunderbolt = includeDevices ? thunderboltLinks() : [:]
         var iterator: io_iterator_t = 0
         // IOAccessoryManager is the common superclass of the physical
         // AppleHPM/AppleTCController port nodes across M1–M5 generations.
@@ -321,11 +315,9 @@ enum USBCPowerReader {
                 guard value.isFinite, value > 0 else { return nil }
                 return value / 1_000_000_000
             }
-            let allocated = (props["UsbPowerSinkAllocation"] as? NSNumber)?.doubleValue
             result.append(USBCDeviceLink(id: location, name: name,
                                         portID: physicalPortName(of: service),
-                                        linkGbps: linkGbps,
-                                        allocatedWatts: allocated.map { $0 * 5 / 1000 }))
+                                        linkGbps: linkGbps))
         }
         return result.sorted { $0.name < $1.name }
     }

@@ -6,6 +6,24 @@ import ChipBarCore
 struct ApplicationUsageHistoryTests {
     private let date = Date(timeIntervalSince1970: 1_795_400_000)
 
+    @Test func resourceRankingKeepsFiveAndSkipsMissingCounters() {
+        var counters = ActivityAccumulator()
+        var rows = counters.update(processes: processes(cpu: [0, 0, 0, 0, 0, 0, 0]), clients: [], time: 10)
+        #expect(ApplicationResource.cpu.topRows(rows).isEmpty)
+        #expect(ApplicationResource.gpu.topRows(rows).isEmpty)
+        #expect(ApplicationResource.memory.topRows(rows).map(\.id) == ["app-7", "app-6", "app-5", "app-4", "app-3"])
+        for index in rows.indices {
+            rows[index].cpuPercent = 1
+            rows[index].gpuPercent = Double(index)
+            rows[index].neuralBytes = index == 2 ? 2048 : 0
+        }
+        #expect(ApplicationResource.cpu.topRows(rows).map(\.id) == ["app-1", "app-2", "app-3", "app-4", "app-5"])
+        #expect(ApplicationResource.gpu.topRows(rows).first?.id == rows.last?.id)
+        #expect(ApplicationResource.memory.value(rows[2]) == Double(rows[2].physicalBytes!))
+        #expect(ApplicationResource.ane.value(rows[2]) == 2048)
+        #expect(ApplicationResource.ane.topRows(rows).map(\.id) == [rows[2].id])
+    }
+
     @Test func ranksApplicationsByEachMetricAndKeepsHistoricalSamples() throws {
         var counters = ActivityAccumulator()
         let baseline = processes(cpu: [0, 0, 0, 0, 0])

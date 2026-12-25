@@ -65,7 +65,12 @@ enum NetworkSamplingPolicy {
     private(set) var menuDisk: DiskActivitySnapshot?
     private var menuDiskSampler: DiskActivitySampler?
     @Published private(set) var dashboardVisible = false
-    var needsPowerUSBDevices = false
+    var needsPowerUSBDevices = false {
+        didSet {
+            // Start the detailed sample immediately and keep a single timer.
+            if needsPowerUSBDevices && !oldValue && dashboardVisible { startPowerSampling() }
+        }
+    }
     private var powerSamplingTask: Task<Void, Never>?
     private var applicationHistoryTask: Task<Void, Never>?
     private let startsAutomatically: Bool
