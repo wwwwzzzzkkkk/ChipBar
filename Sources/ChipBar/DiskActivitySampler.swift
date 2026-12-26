@@ -58,7 +58,19 @@ actor DiskActivitySampler {
 
     private func readAll(_ volumes: Bool) -> (time: Double, volumes: Bool, snapshot: DiskActivitySnapshot, counters: [String:DiskCounters]) {
         let now = ProcessInfo.processInfo.systemUptime
-        if let latest, now-latest.time < 0.35, !volumes || latest.volumes { return latest }
+        if var frame = latest, now - frame.time < 0.35 {
+            // A menu read may precede a capacity request. Enrich the same counter frame.
+            if volumes && !frame.volumes {
+                if now - lastCapacity >= 30 {
+                    guard let session = DASessionCreate(kCFAllocatorDefault) else { return frame }
+                    refreshVolumes(session: session, connected: frame.snapshot.connected, time: now)
+                }
+                frame.snapshot.volumes = cachedVolumes
+                frame.volumes = true
+                latest = frame
+            }
+            return frame
+        }
         rawCounters = [:]
         scans += 1
         let snapshot = scanAll(includeVolumes:volumes)
@@ -113,16 +125,23 @@ actor DiskActivitySampler {
                 }
             }
             let time = ProcessInfo.processInfo.systemUptime
-            if includeVolumes && (time - lastCapacity >= 30 || currentIdentities != identities) {
-                cachedVolumes = Self.volumeSpaces(session: session, ids: connected)
-                lastCapacity = time
+            if currentIdentities != identities {
+                cachedVolumes = cachedVolumes.filter { currentIdentities[$0.key] == identities[$0.key] && currentIdentities[$0.key] != nil }
+                identities = currentIdentities
+                lastCapacity = -.infinity
             }
-            if includeVolumes { identities = currentIdentities }
-            cachedVolumes = cachedVolumes.filter { connected.contains($0.key) }
+            if includeVolumes && time - lastCapacity >= 30 {
+                refreshVolumes(session: session, connected: connected, time: time)
+            }
             rawCounters = counters
             let rates = externalOnly ? accumulator.update(counters, time: time) : [:]
             return DiskActivitySnapshot(rates: rates, volumes: cachedVolumes, connected: connected, external: external, deviceNames: names)
         }
+    }
+
+    private func refreshVolumes(session: DASession, connected: Set<String>, time: Double) {
+        cachedVolumes = Self.volumeSpaces(session: session, ids: connected)
+        lastCapacity = time
     }
 
     private static func driverStatistics(_ media: io_registry_entry_t) -> (UInt64, UInt64)? {
