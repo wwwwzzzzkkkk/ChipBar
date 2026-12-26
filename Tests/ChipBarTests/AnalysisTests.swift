@@ -1,0 +1,89 @@
+import Foundation
+import Testing
+import ChipBarCore
+@testable import ChipBar
+
+struct AnalysisTests {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    func sample(_ time:Double,_ watts:Double) throws -> Sample {
+        try Sample.decode(Data("{\"all_power\":\(watts)}".utf8),receivedAt:start.addingTimeInterval(time))
+    }
+    @Test func energyUsesObservedTime() throws {
+        var record = WorkRecord(name:"fixture",start:start)
+        var previous: Sample?
+        for i in 0...36 {
+            let point = try sample(Double(i)*10,10)
+            record.append(point,after:previous,gap:25,details:true)
+            previous = point
+        }
+        #expect(record.energy == 1)
+        #expect(record.coverage == 1)
+        #expect(record.minutes.count == 7)
+        record.append(try sample(720,125),after:previous,gap:25,details:true)
+        #expect(record.energy == 1)
+        #expect(record.coverage == 0.5)
+        #expect(record.peak == 125)
+        #expect(record.average == 10)
+    }
+    @Test func trapezoidAndPause() throws {
+        var record = WorkRecord(name:"fixture",start:start)
+        let a = try sample(0,10)
+        record.append(a,after:nil,gap:5,details:false)
+        #expect(record.energy == nil)
+        record.append(try sample(2,20),after:a,gap:5,details:false)
+        record.append(try sample(4,25),after:nil,gap:5,details:false)
+        #expect(record.joules == 30)
+        #expect(record.minutes.isEmpty)
+        #expect(record.coverage == 0.5)
+    }
+    @Test func deduplicateWithinBatch() throws {
+        func item(_ batch:String,_ attempt:Int,_ state:String) -> BatchEntry {
+            BatchEntry(batch:batch,job:"case01",attempt:attempt,state:state,node:nil,seconds:nil)
+        }
+        let result = try BatchEntry.latest([item("A",2,"running"),item("B",1,"unknown"),item("A",1,"failed")])
+        #expect(result.map(\.state) == ["running","unknown"])
+        #expect(throws: CocoaError.self) { try BatchEntry.latest([item("A",1,"offline")]) }
+    }
+    @Test func twoNodesAndRetries() throws {
+        let manifest = """
+        [{"batch":"Norway","node":"Mini","job":"A","attempt":1,"state":"failed"},
+         {"batch":"Norway","node":"Book","job":"A","attempt":2,"state":"success","seconds":68},
+         {"batch":"Norway","node":"Mini","job":"B","attempt":1,"state":"unknown"}]
+        """
+        let rows = try BatchEntry.latest(JSONDecoder().decode([BatchEntry].self,from:Data(manifest.utf8)))
+        #expect(rows.count == 2)
+        #expect(rows.map(\.node) == ["Book","Mini"])
+        #expect(rows.map(\.state) == ["success","unknown"])
+    }
+
+    @MainActor @Test func linkComparisonNeedsStableIdentity() {
+        let store = AnalysisStore(file:FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        func observe(_ speed:Double, _ key:String?) {
+            let link = USBCDeviceLink(id:1,name:"Test",portID:nil,linkGbps:speed,deviceIdentity:key)
+            store.observeUSB(USBCPowerSnapshot(devices:[link]))
+        }
+        observe(10,nil)
+        observe(5,nil)
+        observe(10,"first")
+        observe(5,"second")
+        #expect(store.usbLog.isEmpty)
+        observe(5,"first")
+        #expect(store.usbLog.count == 1)
+    }
+
+    @MainActor @Test func archiveRoundTrip() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:path) }
+        let store = AnalysisStore(file:path)
+        store.start("fixture")
+        store.mark()
+        store.finish()
+        store.interrupt(quit:true)
+        let saved = AnalysisStore(file:path)
+        #expect(saved.archive.records.first?.name == "fixture")
+        #expect(saved.archive.records.first?.marks.count == 1)
+        saved.clear()
+        saved.interrupt(quit:true)
+        #expect(AnalysisStore(file:path).archive.records.isEmpty)
+    }
+}

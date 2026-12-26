@@ -36,7 +36,38 @@ actor DiskActivitySampler {
     private var lastCapacity: Double = -.infinity
     private var identities: [String: UInt64] = [:]
 
-    func sampleAll(includeVolumes: Bool = false) -> DiskActivitySnapshot {
+    // Share raw counters for near-simultaneous requests. Consumer rate baselines stay independent.
+    private static let source = DiskActivitySampler()
+    private var latest: (time: Double, volumes: Bool, snapshot: DiskActivitySnapshot, counters: [String:DiskCounters])?
+    private var rawCounters: [String:DiskCounters] = [:]
+    private var lastRead: Double?
+    private var lastRates: [String:DiskRates] = [:]
+    private(set) var scans = 0
+    static func scanCount() async -> Int { await source.scans }
+
+    func sampleAll(includeVolumes: Bool = false) async -> DiskActivitySnapshot {
+        let frame = await Self.source.readAll(includeVolumes)
+        var result = frame.snapshot
+        if lastRead != frame.time {
+            lastRates = accumulator.update(frame.counters,time:frame.time)
+            lastRead = frame.time
+        }
+        result.rates = lastRates
+        return result
+    }
+
+    private func readAll(_ volumes: Bool) -> (time: Double, volumes: Bool, snapshot: DiskActivitySnapshot, counters: [String:DiskCounters]) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let latest, now-latest.time < 0.35, !volumes || latest.volumes { return latest }
+        rawCounters = [:]
+        scans += 1
+        let snapshot = scanAll(includeVolumes:volumes)
+        let frame = (now,volumes,snapshot,rawCounters)
+        latest = frame
+        return frame
+    }
+
+    private func scanAll(includeVolumes: Bool) -> DiskActivitySnapshot {
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOMedia"), &iterator) == KERN_SUCCESS else { return DiskActivitySnapshot() }
         defer { IOObjectRelease(iterator) }
@@ -86,9 +117,11 @@ actor DiskActivitySampler {
                 cachedVolumes = Self.volumeSpaces(session: session, ids: connected)
                 lastCapacity = time
             }
-            identities = currentIdentities
+            if includeVolumes { identities = currentIdentities }
             cachedVolumes = cachedVolumes.filter { connected.contains($0.key) }
-            return DiskActivitySnapshot(rates: accumulator.update(counters, time: time), volumes: cachedVolumes, connected: connected, external: external, deviceNames: names)
+            rawCounters = counters
+            let rates = externalOnly ? accumulator.update(counters, time: time) : [:]
+            return DiskActivitySnapshot(rates: rates, volumes: cachedVolumes, connected: connected, external: external, deviceNames: names)
         }
     }
 

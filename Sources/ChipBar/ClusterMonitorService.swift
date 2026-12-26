@@ -547,8 +547,12 @@ struct ClusterPairingCandidate: Equatable {
     /// Background process enumeration is deliberately throttled and never
     /// runs in the main menu sampling path or while Cluster is inactive.
     /// No shell, stdout interception, task submission or process control.
-    private func scanOpenFASTIfNeeded(force: Bool = false) {
-        guard enabled || panelVisible, openFASTScan == nil else { return }
+    func refreshAnalysisTasks() {
+        scanOpenFASTIfNeeded(analysis:true)
+    }
+
+    private func scanOpenFASTIfNeeded(force: Bool = false, analysis:Bool = false) {
+        guard analysis || enabled || panelVisible, openFASTScan == nil else { return }
         let now = Date()
         guard force || now.timeIntervalSince(lastOpenFASTScan) >= 9 else { return }
         lastOpenFASTScan = now
@@ -556,7 +560,7 @@ struct ClusterPairingCandidate: Equatable {
             let tasks = await OpenFASTProcessScanner.shared.scan()
             await MainActor.run {
                 guard let self else { return }
-                if self.enabled || self.panelVisible {
+                if analysis || self.enabled || self.panelVisible {
                     if self.observedOpenFASTTasks != tasks {
                         self.observedOpenFASTTasks = tasks
                     }

@@ -1,4 +1,5 @@
 import SwiftUI
+import ChipBarCore
 
 /// Stable identifiers: never persist an array index or a localized title.
 enum DashboardTile: String, CaseIterable, Identifiable {
@@ -166,6 +167,25 @@ final class DashboardTileLayoutModel: ObservableObject {
     }
 
     var visible: [DashboardTile] { arrangement.visible }
+
+    @MainActor func saveScene(_ name:String, monitor:Monitor) {
+        let profile:[String:Any] = ["order":arrangement.order.map(\.rawValue),
+                                    "hidden":arrangement.hidden.map(\.rawValue),
+                                    "items":monitor.menuItems.map(\.rawValue),
+                                    "interval":monitor.interval]
+        defaults.set(profile,forKey:"scene."+name)
+    }
+
+    @MainActor func loadScene(_ name:String, monitor:Monitor) {
+        guard let profile = defaults.dictionary(forKey:"scene."+name),
+              let items = profile["items"] as? [String], let interval = profile["interval"] as? Int,
+              [1000,2000,5000,10000].contains(interval), !editing else { return }
+        arrangement = DashboardTileArrangement(savedOrder:profile["order"] as? [String],
+                                                savedHidden:profile["hidden"] as? [String])
+        layoutRevision &+= 1
+        monitor.menuItems = Set(items.compactMap(MenuContent.init(rawValue:)))
+        if interval != monitor.interval { monitor.interval = interval }
+    }
 
     func select(_ tile: DashboardTile, reduceMotion: Bool) {
         withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.7)) {

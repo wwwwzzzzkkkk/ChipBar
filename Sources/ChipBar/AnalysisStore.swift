@@ -1,0 +1,346 @@
+import AppKit
+import SwiftUI
+import ChipBarCore
+import UserNotifications
+
+struct PowerMinute: Codable {
+    let date: Date
+    var sum = 0.0
+    var count = 0
+    var peak = 0.0
+    var mean: Double { sum / Double(max(count, 1)) }
+    mutating func add(_ watts: Double) {
+        count += 1
+        sum += watts
+        peak = max(peak, watts)
+    }
+}
+
+struct WorkRecord: Codable, Identifiable {
+    var id = UUID()
+    var name: String
+    var start = Date()
+    var end = Date()
+    var seconds = 0.0
+    var joules = 0.0
+    var peak: Double?
+    var temperature: Double?
+    var memory: Double?
+    var marks: [Date] = []
+    var minutes: [PowerMinute] = []
+    var duration: Double { max(0, end.timeIntervalSince(start)) }
+    var coverage: Double { duration > 0 ? min(1, seconds / duration) : 0 }
+    var energy: Double? { seconds > 0 ? joules / 3600 : nil }
+    var average: Double? { seconds > 0 ? joules / seconds : nil }
+
+    mutating func append(_ sample: Sample, after previous: Sample?, gap: Double, details: Bool) {
+        guard sample.date >= start else { return }
+        end = sample.date
+        if let t = sample.cpuTemperature { temperature = max(temperature ?? t, t) }
+        if let m = sample.memory?.usedGiB { memory = max(memory ?? m, m) }
+        guard let w = sample.total else { return }
+        peak = max(peak ?? w, w)
+        if details {
+            if minutes.last.map({ end.timeIntervalSince($0.date) >= 60 }) ?? true {
+                minutes.append(PowerMinute(date: end))
+            }
+            minutes[minutes.count - 1].add(w)
+        }
+        guard let previous, previous.date >= start, let p = previous.total else { return }
+        let dt = end.timeIntervalSince(previous.date)
+        guard dt > 0, dt <= gap else { return }
+        seconds += dt
+        joules += dt * (p + w) / 2
+    }
+}
+
+struct BatchEntry: Codable {
+    let batch: String
+    let job: String
+    let attempt: Int
+    let state: String
+    let node: String?
+    let seconds: Double?
+
+    static func latest(_ entries: [Self]) throws -> [Self] {
+        var result: [String: [String: Self]] = [:]
+        for e in entries {
+            guard !e.batch.isEmpty, !e.job.isEmpty, e.attempt >= 0,
+                  ["planned","running","success","failed","unknown"].contains(e.state),
+                  (e.seconds ?? 0) >= 0 else { throw CocoaError(.fileReadCorruptFile) }
+            if let old = result[e.batch]?[e.job], old.attempt > e.attempt { continue }
+            result[e.batch, default: [:]][e.job] = e
+        }
+        return result.values.flatMap { $0.values }.sorted { ($0.batch,$0.job) < ($1.batch,$1.job) }
+    }
+}
+
+struct AnalysisArchive: Codable {
+    var records: [WorkRecord] = []
+    var minutes: [PowerMinute] = []
+}
+
+@MainActor final class AnalysisStore: ObservableObject {
+    static let shared = AnalysisStore()
+    @Published var page = 0
+    @Published private(set) var archive = AnalysisArchive()
+    @Published private(set) var active: WorkRecord?
+    @Published var error = ""
+    @Published var retention = UserDefaults.standard.integer(forKey: "analysisDays") {
+        didSet {
+            UserDefaults.standard.set(retention, forKey: "analysisDays")
+            if retention == 0 { currentMinute = nil }
+            prune(Date())
+            save()
+        }
+    }
+    @Published var detailed = false
+    @Published var alerts = false
+    @Published var alertText = ""
+    @Published var threshold = 120.0
+    @Published var tracking: ApplicationActivityRow?
+    @Published var trail: [ApplicationActivityRow] = []
+    @Published var ended = false
+    @Published var usbLog: [String] = []
+    private var previous: Sample?
+    private var deviceSpeeds: [String:Double] = [:]
+    private var previousLinks: [String: Double] = [:]
+    private var lastPorts: Set<String>?
+    private var warningSince: Date?
+    private var online = Set<String>()
+    private var progress: [String:(Double, Date)] = [:]
+    private var sent = Set<String>()
+    private var lastNotice: [String:Date] = [:]
+    private var window: NSWindow?
+    private let analysisDelegate = AnalysisWindowDelegate()
+    private let writer = DispatchQueue(label:"ChipBar.analysis", qos:.utility)
+    private let file: URL
+    private var currentMinute: PowerMinute?
+    var archiveSize: String {
+        let bytes = (try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0
+        return ByteCountFormatter.string(fromByteCount:Int64(bytes),countStyle:.file)
+    }
+    private var readable = true
+
+    init(file:URL? = nil) {
+        self.file = file ?? FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+            .appendingPathComponent("ChipBar/analysis-v1.json")
+        let file = self.file
+        if FileManager.default.fileExists(atPath:file.path) {
+            do {
+                archive = try JSONDecoder().decode(AnalysisArchive.self, from: Data(contentsOf:file))
+                prune(Date())
+            } catch {
+                readable = false
+                self.error = "记录文件无法读取，已停止写入以保护原文件。"
+            }
+        }
+    }
+
+    func show(_ monitor: Monitor, page: Int = 0) {
+        self.page = page
+        if window == nil {
+            let win = NSWindow(contentRect: NSRect(x:0,y:0,width:800,height:570),
+                               styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+            win.title = "ChipBar · 性能分析"
+            win.isReleasedWhenClosed = false
+            analysisDelegate.monitor = monitor
+            win.delegate = analysisDelegate
+            win.contentView = NSHostingView(rootView: AnalysisView(monitor:monitor, store:self))
+            win.contentMinSize = NSSize(width:680,height:475)
+            win.center()
+            window = win
+        }
+        if window?.contentView == nil {
+            window?.contentView = NSHostingView(rootView: AnalysisView(monitor:monitor, store:self))
+        }
+        NSApp.activate(ignoringOtherApps:true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func start(_ name: String) {
+        guard active == nil, readable else { return }
+        previous = nil
+        active = WorkRecord(name:name.isEmpty ? Date().formatted() : String(name.prefix(80)))
+    }
+    func mark() { active?.marks.append(Date()) }
+    func finish(at date: Date = Date()) {
+        guard var record = active else { return }
+        record.end = max(record.end,date)
+        archive.records.insert(record, at:0)
+        active = nil
+        previous = nil
+        save()
+        notify("记录结束 · " + record.name)
+    }
+    func interrupt(quit: Bool) {
+        previous = nil
+        warningSince = nil
+        progress.removeAll()
+        if quit {
+            commitMinute()
+            finish()
+            if !archive.minutes.isEmpty { save() }
+            writer.sync {}
+        }
+    }
+    func observe(_ sample: Sample, monitor:Monitor) {
+        if active != nil {
+            active?.append(sample,after:previous,gap:Double(monitor.interval)*0.0025,details:detailed)
+            previous = sample
+        }
+        if retention > 0, let w = sample.total {
+            let now = sample.date
+            if currentMinute.map({ now.timeIntervalSince($0.date) >= 60 || now < $0.date }) ?? true {
+                commitMinute()
+                prune(now)
+                if !archive.minutes.isEmpty { save() }
+                currentMinute = PowerMinute(date:now)
+            }
+            currentMinute?.add(w)
+        }
+        if alerts {
+            ClusterMonitorService.shared.refreshAnalysisTasks()
+            checkAlerts(monitor, now: sample.date)
+        }
+    }
+    private func commitMinute() {
+        if let currentMinute, retention > 0 { archive.minutes.append(currentMinute) }
+        currentMinute = nil
+    }
+    func clear() {
+        guard readable else { return }
+        currentMinute = nil
+        archive = AnalysisArchive()
+        save()
+    }
+    func remove(_ id: UUID) {
+        archive.records.removeAll { $0.id == id }
+        save()
+    }
+    private func prune(_ now: Date) {
+        let limit = Double(retention)*86400
+        archive.minutes.removeAll { retention == 0 || now.timeIntervalSince($0.date) >= limit || $0.date > now }
+    }
+    private func save() {
+        guard readable else { return }
+        let copy = archive, url = file
+        writer.async {
+            do {
+                try FileManager.default.createDirectory(at:url.deletingLastPathComponent(), withIntermediateDirectories:true)
+                try JSONEncoder().encode(copy).write(to:url,options:.atomic)
+            } catch {
+                Task { @MainActor in self.error = "保存失败 · " + error.localizedDescription }
+            }
+        }
+    }
+
+    func track(_ row:ApplicationActivityRow) {
+        tracking = row
+        trail = [row]
+        ended = false
+    }
+    func observeApps(_ snapshot: ActivitySnapshot) {
+        guard let tracking, !ended else { return }
+        guard let row = snapshot.rows.first(where: { $0.id == tracking.id }),
+              row.oldestPID == tracking.oldestPID, row.oldestBirth == tracking.oldestBirth else {
+            ended = true
+            return
+        }
+        trail.append(row)
+        if trail.count > 120 { trail.removeFirst() }
+    }
+
+    func observeUSB(_ usb:USBCPowerSnapshot) {
+        let ports = Set(usb.ports.filter { $0.isConnected || $0.isSourcing }.map(\.id))
+        var events: [String] = []
+        for p in usb.ports {
+            if let lastPorts, lastPorts.contains(p.id) != ports.contains(p.id) {
+                events.append(p.label + (ports.contains(p.id) ? " 已连接" : " 已断开"))
+            }
+            if let rate = p.currentGbps {
+                if let old = previousLinks[p.id], old != rate {
+                    events.append("\(p.label) · \(USBCFormat.speed(old)) → \(USBCFormat.speed(rate))")
+                }
+                previousLinks[p.id] = rate
+            }
+        }
+        let devices = Dictionary(grouping:usb.devices,by:\.deviceIdentity)
+        for (id,group) in devices {
+            guard let id, group.count == 1, let device = group.first, let speed = device.linkGbps else { continue }
+            if let old = deviceSpeeds[id], old != speed {
+                events.append(device.name + " · 设备连接 " + USBCFormat.speed(old) + " → " + USBCFormat.speed(speed))
+            }
+            deviceSpeeds[id] = speed
+        }
+        lastPorts = ports
+        for e in events {
+            usbLog.insert(Date().formatted(date:.omitted,time:.standard)+"  "+e,at:0)
+            if usbLog.count > 50 { usbLog.removeLast() }
+        }
+    }
+
+    func enableAlerts(_ enabled:Bool) {
+        alerts = enabled
+        alertText = ""
+        sent.removeAll()
+        progress.removeAll()
+        online.removeAll()
+        warningSince = nil
+        if enabled, Bundle.main.bundleIdentifier != nil {
+            UNUserNotificationCenter.current().requestAuthorization(options:[.alert,.sound]) { granted,_ in
+                if !granted { Task { @MainActor in self.alertText = "通知未授权，仅在应用内显示" } }
+            }
+        }
+    }
+    private func notify(_ text:String) {
+        guard alerts else { return }
+        alertText = text
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "ChipBar"
+        content.body = text
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:UUID().uuidString,content:content,trigger:nil),withCompletionHandler:nil)
+    }
+    private func checkAlerts(_ monitor: Monitor, now:Date) {
+        var issues = Set<String>()
+        if [.critical,.warning].contains(monitor.memoryPressure) {
+            if warningSince == nil { warningSince = now }
+            if let date = warningSince, now.timeIntervalSince(date) >= threshold { issues.insert("持续内存压力") }
+        } else { warningSince = nil }
+        let service = ClusterMonitorService.shared
+        let peers = service.onlinePeers
+        if service.enabled {
+            online.formUnion(peers.map(\.id))
+            if !online.isSubset(of: Set(peers.map(\.id))) { issues.insert("配对设备离线") }
+        } else { online.removeAll() }
+        var live = Set<String>()
+        for node in [service.localNode]+peers {
+            for task in node.tasks {
+                guard let p = task.progress, p < 1 else { continue }
+                let key = node.id + "/" + task.id
+                live.insert(key)
+                if let (old,date) = progress[key], old == p {
+                    if now.timeIntervalSince(date) >= threshold { issues.insert(node.name+" · "+task.title+" 进度未更新") }
+                } else { progress[key] = (p,now) }
+            }
+        }
+        progress = progress.filter { live.contains($0.key) }
+        for key in sent.subtracting(issues) { notify("提醒解除 · "+key) }
+        sent.formIntersection(issues)
+        for key in issues.subtracting(sent) where now.timeIntervalSince(lastNotice[key] ?? .distantPast) >= 300 {
+            notify(key)
+            lastNotice[key] = now
+            sent.insert(key)
+        }
+    }
+}
+
+@MainActor private final class AnalysisWindowDelegate: NSObject, NSWindowDelegate {
+    weak var monitor: Monitor?
+    func windowWillClose(_ notification: Notification) {
+        monitor?.analysisUSB = false
+        // Release the Charts hierarchy and its subscriptions when hidden.
+        (notification.object as? NSWindow)?.contentView = nil
+    }
+}

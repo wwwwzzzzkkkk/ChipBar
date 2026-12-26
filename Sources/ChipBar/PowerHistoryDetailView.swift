@@ -40,19 +40,56 @@ struct PowerHistoryDetailView: View {
     @State private var editing: PeriodSlot = .a
     @State private var periods: [PeriodSlot: PowerHistoryComparison.Period] = [:]
 
+    private struct Replay {
+        let chart: PowerChartSnapshot
+        let samples: [Sample]
+        let events: [PowerHistoryEvent]
+        let history: ApplicationUsageHistory
+    }
+    @State private var frozen: Replay?
+    @State private var growth = false
+    private var history: ApplicationUsageHistory { frozen?.history ?? activity.history }
+    private func freeze() {
+        guard frozen == nil else { return }
+        frozen = Replay(chart:monitor.powerChart.including(power.events), samples:monitor.history,
+                        events:power.events,history:activity.history)
+    }
+
     private enum PeriodSlot: String, CaseIterable {
         case a = "A", b = "B"
         var tint: Color { self == .a ? .cyan : .purple }
     }
 
     var body: some View {
-        let chart = monitor.powerChart.including(power.events)
+        let chart = frozen?.chart ?? monitor.powerChart.including(power.events)
         let timeline = chart.timeline
-        let events = power.events.filter { timeline.fraction(for: $0.date) != nil }
+        let events = (frozen?.events ?? power.events).filter { timeline.fraction(for: $0.date) != nil }
         let visibleSelection = selection.flatMap { timeline.fraction(for: $0.date) == nil ? nil : $0 }
         let effectiveSelection = visibleSelection ?? chart.points.last.map { .sample($0.date) }
         return VStack(alignment: .leading, spacing: 10) {
             header(selection: visibleSelection, timeline: timeline)
+            HStack {
+                Button("最近峰值") {
+                    if let peak = chart.points.reversed().max(by: { $0.power < $1.power }) {
+                        freeze()
+                        comparing = false
+                        selection = .sample(peak.date)
+                    }
+                }
+                if !comparing {
+                    Button(growth ? "当时最高" : "CPU 增长最多") { growth.toggle() }
+                    if let date = effectiveSelection?.date {
+                        Button("与此前比较") {
+                            freeze()
+                            periods = [.a:.init(centeredAt:date.addingTimeInterval(-45),in:timeline),
+                                       .b:.init(centeredAt:date.addingTimeInterval(-15),in:timeline)]
+                            comparing = true
+                        }.disabled(date.timeIntervalSince(chart.points.first?.date ?? date) < 60)
+                    }
+                }
+                Spacer()
+                Button("回到实时") { frozen = nil; selection = nil; comparing = false; periods = [:]; growth = false }
+            }.buttonStyle(.bordered).controlSize(.small)
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
                     Text(ChipBarLocale.choose("Chip power", "芯片总功率")).font(.subheadline.weight(.semibold))
@@ -65,7 +102,7 @@ struct PowerHistoryDetailView: View {
                                showsEventSymbols: true,
                                comparisonBands: comparing ? bands(in: timeline) : [],
                                onSelectDate: comparing ? { date in selectPeriod(at: date, in: timeline) } : nil,
-                               onSelect: { if let point = $0 { selection = point } })
+                               onSelect: { if let point = $0 { freeze(); selection = point } })
                     .frame(height: 142)
                     .overlay {
                         if chart.points.isEmpty {
@@ -84,8 +121,32 @@ struct PowerHistoryDetailView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     eventStrip(events)
                     inspector(selection: effectiveSelection, events: events)
-                    HistoricalApplicationUsageView(date: effectiveSelection?.date, timeline: timeline)
+                    if growth, let date = effectiveSelection?.date {
+                        let changes = history.growth(ending:date)
+                        VStack(alignment:.leading, spacing:6) {
+                            Text("CPU 均值增长 · 截至 "+time(date)+" 的 30 秒与此前 30 秒").font(.caption.bold())
+                            if changes.isEmpty { Text("可比样本不足或没有增长").foregroundStyle(.secondary) }
+                            ForEach(changes) { item in
+                                HStack {
+                                    Text(item.name).lineLimit(1)
+                                    Spacer()
+                                    Text(String(format:"+%.1f 个百分点",item.percent)).monospacedDigit()
+                                }
+                            }
+                        }.font(.caption).padding(12).glassTile(radius:20)
+                    } else {
+                        HistoricalApplicationUsageView(date:effectiveSelection?.date,timeline:timeline,history:history)
+                    }
                 }.transition(.opacity)
+            }
+        }
+        .onAppear { if selection != nil { freeze() } }
+        .onMoveCommand { direction in
+            guard !comparing, let date = effectiveSelection?.date else { return }
+            if direction == .left, let p = chart.points.last(where:{ $0.date < date }) {
+                freeze(); selection = .sample(p.date)
+            } else if direction == .right, let p = chart.points.first(where:{ $0.date > date }) {
+                freeze(); selection = .sample(p.date)
             }
         }
     }
@@ -101,12 +162,13 @@ struct PowerHistoryDetailView: View {
             .accessibilityLabel(ChipBarLocale.choose("Close power history", "关闭功率历史"))
             VStack(alignment: .leading, spacing: 1) {
                 Text(ChipBarLocale.choose("Power history", "功率历史")).font(.headline)
-                Text(ChipBarLocale.choose("Last 10 minutes", "最近 10 分钟"))
+                Text(frozen == nil ? ChipBarLocale.choose("Last 10 minutes", "最近 10 分钟") : "已冻结 · 回看")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             Button {
                 withAnimation(ChipBarMotion.optional(ChipBarMotion.selection, reduceMotion: reduceMotion)) {
+                    freeze()
                     comparing.toggle()
                     if comparing, periods.isEmpty, let selection {
                         selectPeriod(at: selection.date, in: timeline)
@@ -144,7 +206,7 @@ struct PowerHistoryDetailView: View {
         let b = periods[.b]
         let aVisible = a?.isVisible(in: chart.timeline) == true
         let bVisible = b?.isVisible(in: chart.timeline) == true
-        let results = PowerHistoryComparison(a: a, b: b, chart: chart, history: activity.history)
+        let results = PowerHistoryComparison(a: a, b: b, chart: chart, history: history)
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text(ChipBarLocale.choose("Average chip power", "平均芯片功率"))
@@ -283,6 +345,7 @@ struct PowerHistoryDetailView: View {
                 ForEach(events.reversed()) { event in
                     let selected = selection == .event(event.date)
                     Button {
+                        freeze()
                         selection = .event(event.date)
                     } label: {
                         HStack(spacing: 5) {
@@ -306,7 +369,7 @@ struct PowerHistoryDetailView: View {
 
     private func inspector(selection: PowerHistorySelection?, events: [PowerHistoryEvent]) -> some View {
         let event = events.first { selection == .event($0.date) }
-        let sample = event?.chipSample ?? monitor.history.first { selection == .sample($0.date) }
+        let sample = event?.chipSample ?? (frozen?.samples ?? monitor.history).first { selection == .sample($0.date) }
         let title = event?.kind.title ?? ChipBarLocale.choose("Chip sample", "芯片采样")
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -335,6 +398,12 @@ struct PowerHistoryDetailView: View {
                     metric("ANE", watts(sample?.ane))
                 }
             }
+            if event == nil, let sample {
+                let cpu = sample.cpuUtilization.map { String(format:"CPU %.0f%%",$0) } ?? "CPU —"
+                let temp = sample.cpuTemperature.map { String(format:"%.1f°C",$0) } ?? "—"
+                let mem = sample.memory.map { String(format:"内存 %.1f GiB",$0.usedGiB) } ?? "内存 —"
+                Text([cpu,temp,mem].joined(separator:"   ·   ")).font(.caption2).foregroundStyle(.secondary)
+            }
             if let event, let sample, time(sample.date) != time(event.date) {
                 Text(ChipBarLocale.choose("Chip sampled at \(time(sample.date))",
                                            "芯片采样于 \(time(sample.date))"))
@@ -342,7 +411,7 @@ struct PowerHistoryDetailView: View {
             }
         }
         .padding(12)
-        .frame(height: 96, alignment: .topLeading)
+        .frame(minHeight: 96, alignment: .topLeading)
         .glassTile(radius: 26)
     }
 

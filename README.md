@@ -1,5 +1,7 @@
 # ChipBar
 
+[4.3 Performance analysis guide (Chinese)](docs/ANALYSIS.md) · Replay peaks, follow an app, record chip energy, compare runs and inspect batch snapshots.
+
 **Native Apple Silicon monitoring, with an optional read-only two-Mac cluster.**
 
 <p align="left">

@@ -488,7 +488,7 @@ enum StatusPanelMotion {
                 self.hidePanel(animated: false)
                 return nil
             }
-            if event.type != .keyDown, !self.menuTracking, NSApplication.shared.modalWindow == nil,
+            if !self.dashboardState.pinned, event.type != .keyDown, !self.menuTracking, NSApplication.shared.modalWindow == nil,
                event.window !== self.panel,
                !(self.sidePanelController?.owns(event.window) ?? false),
                !self.isStatusButtonEvent(event) {
@@ -923,14 +923,14 @@ enum StatusPanelMotion {
     }
 
     private func dismissForFocusLoss() {
-        guard panelRequestedVisible, mouseDownTarget == nil else { return }
+        guard !dashboardState.pinned, panelRequestedVisible, mouseDownTarget == nil else { return }
         autoDismissal?.cancel()
         let transition = panelTransition
         // Let WindowServer finish forwarding a status-button press. Native mouse
         // down freezes its toggle target and cancels this speculative dismissal.
         autoDismissal = Task { @MainActor [weak self] in
             do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
-            guard let self, self.panelTransition == transition, !self.menuTracking, self.mouseDownTarget == nil,
+            guard let self, !self.dashboardState.pinned, self.panelTransition == transition, !self.menuTracking, self.mouseDownTarget == nil,
                   NSApplication.shared.modalWindow == nil,
                   !self.panel.isKeyWindow,
                   !(self.sidePanelController?.isKeyWindow ?? false) else { return }

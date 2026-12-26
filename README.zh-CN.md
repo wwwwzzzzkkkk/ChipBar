@@ -1,5 +1,7 @@
 # ChipBar
 
+[4.3 性能分析指南与批次示例](docs/ANALYSIS.md) · 点击首页折线图打开分析窗口，点击排行中的应用名称开始追踪。
+
 **为 Apple Silicon 设计的原生菜单栏性能监控工具，支持可选的双 Mac 只读计算集群。**
 
 [English](README.md) · [最新版本](https://github.com/wwwwzzzzkkkk/ChipBar/releases/latest) · [更新记录](CHANGELOG.md) · [历史版本](docs/RELEASE_HISTORY.md) · [计算集群指南](docs/CLUSTER_MONITOR.md)

@@ -280,6 +280,7 @@ actor ApplicationActivitySampler {
 
     private func publish(_ result: ActivitySnapshot) {
         guard snapshot.map({ result.sampledAt > $0.sampledAt }) ?? true else { return }
+        AnalysisStore.shared.observeApps(result)
         snapshot = result
         let age = ProcessInfo.processInfo.systemUptime - result.sampledAt
         var updated = history

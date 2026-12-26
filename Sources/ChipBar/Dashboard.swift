@@ -54,6 +54,7 @@ enum DashboardMotion {
 
 final class DashboardState: ObservableObject {
     @Published var sidePanel: DashboardSidePanelKind? = nil
+    @Published var pinned = false
     @Published var compactHome = false
     @Published var selectedExternalVolumeID: String? = nil
     @Published var chartMetric: PowerMetric = .total
@@ -76,6 +77,7 @@ final class DashboardState: ObservableObject {
         let ssd = arguments.contains("--ssd-details")
         let system = arguments.contains("--system-details") || ssd
             || arguments.contains("--ssd-disclosure-only")
+        pinned = false
         chartMetric = .total
         powerHistorySelection = nil
         sidePanel = nil
@@ -392,6 +394,12 @@ struct Dashboard: View {
                         .lineLimit(1).truncationMode(.tail)
                 }
                 Spacer()
+                Button { state.pinned.toggle() } label: {
+                    Image(systemName:state.pinned ? "pin.fill" : "pin").frame(width:24,height:26)
+                }.help("固定主面板与侧栏")
+                Button { AnalysisStore.shared.show(monitor) } label: {
+                    Image(systemName:"chart.xyaxis.line").frame(width:24,height:26)
+                }.help("性能分析与记录")
                 Circle().fill(monitor.connected ? Color.green : Color.orange).frame(width: 6, height: 6)
                 Text(ChipBarLocale.choose(monitor.paused ? "Paused" : monitor.connected ? "Live" : "Waiting for data", monitor.paused ? "已暂停" : monitor.connected ? "实时" : "等待数据"))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)

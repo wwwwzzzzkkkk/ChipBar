@@ -6,6 +6,21 @@ import ChipBarCore
 struct ApplicationUsageHistoryTests {
     private let date = Date(timeIntervalSince1970: 1_795_400_000)
 
+    @Test func growthRequiresContinuityAndUsesPercentagePoints() {
+        var history = ApplicationUsageHistory()
+        var counters = ActivityAccumulator()
+        var total = 0.0
+        _ = counters.update(processes:processes(cpu:[0]),clients:[],time:0)
+        for i in 1...12 {
+            let elapsed = Double(i)*5
+            total += i <= 6 ? 1 : 4
+            let rows = counters.update(processes:processes(cpu:[total]),clients:[],time:elapsed)
+            _ = history.record(snapshot(rows,at:elapsed),at:date.addingTimeInterval(elapsed),includesCPU:true)
+        }
+        #expect(history.growth(ending:date.addingTimeInterval(60)).first?.percent == 60)
+        #expect(history.growth(ending:date.addingTimeInterval(80)).isEmpty)
+    }
+
     @Test func resourceRankingKeepsFiveAndSkipsMissingCounters() {
         var counters = ActivityAccumulator()
         var rows = counters.update(processes: processes(cpu: [0, 0, 0, 0, 0, 0, 0]), clients: [], time: 10)

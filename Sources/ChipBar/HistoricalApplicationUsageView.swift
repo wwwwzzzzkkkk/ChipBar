@@ -4,12 +4,12 @@ import ChipBarCore
 struct HistoricalApplicationUsageView: View {
     let date: Date?
     let timeline: TrendTimeWindow
-    @ObservedObject private var activity = ApplicationActivityModel.shared
+    let history: ApplicationUsageHistory
     @State private var showsMemory = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let frame = date.flatMap { activity.history.nearest(to: $0, in: timeline) }
+        let frame = date.flatMap { history.nearest(to: $0, in: timeline) }
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(ChipBarLocale.choose("Application usage", "应用占用"))

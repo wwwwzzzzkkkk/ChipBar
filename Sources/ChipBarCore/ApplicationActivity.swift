@@ -48,6 +48,9 @@ public struct ApplicationActivityRow: Identifiable, Sendable {
     public var physicalBytes: UInt64?
     public var memoryIsRSSApproximation: Bool
     public var processCount: Int
+    // Oldest currently visible member separates relaunched application groups.
+    public var oldestBirth: UInt64 = .max
+    public var oldestPID: Int32 = .max
 }
 
 /// Single source of truth for the Memory tab and CLI diagnostic output.
@@ -113,6 +116,10 @@ public struct ActivityAccumulator: Sendable {
             var row = rows[process.group] ?? ApplicationActivityRow(id: process.group, name: process.name,
                 appPath: process.appPath, cpuPercent: nil, gpuPercent: nil, neuralBytes: nil,
                 physicalBytes: nil, memoryIsRSSApproximation: false, processCount: 0)
+            if (process.birth,process.pid) < (row.oldestBirth,row.oldestPID) {
+                row.oldestBirth = process.birth
+                row.oldestPID = process.pid
+            }
             row.processCount += 1
             if let cpuRate { row.cpuPercent = (row.cpuPercent ?? 0) + cpuRate }
             if let rate = gpuRates[process.pid] { row.gpuPercent = (row.gpuPercent ?? 0) + rate }

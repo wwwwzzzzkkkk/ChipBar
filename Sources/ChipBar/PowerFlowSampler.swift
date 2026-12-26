@@ -338,10 +338,10 @@ actor ChipBarPowerSampler {
     }
 
     func sample(for monitor: Monitor) async {
-        let includesDetails = monitor.dashboardVisible
+        let includesDetails = monitor.dashboardVisible || monitor.analysisUSB
         let result: ChipBarPowerReading?
         if includesDetails {
-            result = await sampler.read(includeUSBDevices: monitor.needsPowerUSBDevices)
+            result = await sampler.read(includeUSBDevices: monitor.needsPowerUSBDevices || monitor.analysisUSB)
         } else {
             result = await sampler.readBatteryHistory()
         }
@@ -352,8 +352,9 @@ actor ChipBarPowerSampler {
                 result, at: Date(), chipSample: chipSample,
                 maximumChipAge: Double(monitor.interval) / 1_000 * 1.5)
             if changed { events = eventHistory.events }
-            if includesDetails && monitor.dashboardVisible {
+            if includesDetails && (monitor.dashboardVisible || monitor.analysisUSB) {
                 chipWattsAtReading = chipSample?.total
+                AnalysisStore.shared.observeUSB(result.usb)
                 reading = result
             }
         } else {

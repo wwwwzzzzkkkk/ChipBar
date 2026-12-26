@@ -54,6 +54,28 @@ struct ApplicationUsageHistory {
         }
     }
 
+    func growth(ending end: Date) -> [CPUReading] {
+        func means(_ end: Date) -> [String: CPUReading] {
+            let slice = frames.filter { $0.date <= end && $0.date > end.addingTimeInterval(-30) }
+            guard slice.count >= 2 else { return [:] }
+            return Dictionary(grouping:slice.flatMap(\.cpuReadings),by:\.id).compactMapValues { group in
+                guard group.count >= 2, let row = group.last else { return nil }
+                return CPUReading(id:row.id, name:row.name, percent:group.reduce(0) { $0 + $1.percent } / Double(group.count))
+            }
+        }
+        let window = frames.filter { $0.date <= end && $0.date > end.addingTimeInterval(-60) }
+        guard let first = window.first, let last = window.last,
+              end.timeIntervalSince(first.date) >= 50, end.timeIntervalSince(last.date) <= 10,
+              zip(window,window.dropFirst()).allSatisfy({ $1.date.timeIntervalSince($0.date) <= 12 && !$1.cpuReadings.isEmpty })
+        else { return [] }
+        let before = means(end.addingTimeInterval(-30))
+        let changes = means(end).values.compactMap { item -> CPUReading? in
+            guard let old = before[item.id], item.percent > old.percent else { return nil }
+            return CPUReading(id:item.id,name:item.name,percent:item.percent-old.percent)
+        }
+        return Array(changes.sorted { $0.percent > $1.percent }.prefix(3))
+    }
+
     func cpuTop(in period: PowerHistoryComparison.Period) -> [CPUReading]? {
         let usable = frames.filter { period.contains($0.date) && !$0.cpuReadings.isEmpty }
         guard usable.count >= 2 else { return nil }

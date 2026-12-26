@@ -132,7 +132,12 @@ struct ApplicationUsageSection: View {
                                 .frame(width: 15)
                                 .accessibilityHidden(true)
                             applicationIcon(row, snapshot: snapshot)
-                            Text(row.name).lineLimit(1).truncationMode(.middle)
+                            Button {
+                                AnalysisStore.shared.track(row)
+                                AnalysisStore.shared.show(monitor,page:1)
+                            } label: {
+                                Text(row.name).lineLimit(1).truncationMode(.middle)
+                            }.buttonStyle(.plain)
                                 .help("\(row.name) · 合并 \(row.processCount) 个进程；只统计可读取的计数器")
                             Spacer(minLength: 5)
                             Text(formatted(row, metric: metric))

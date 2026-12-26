@@ -65,6 +65,9 @@ enum NetworkSamplingPolicy {
     private(set) var menuDisk: DiskActivitySnapshot?
     private var menuDiskSampler: DiskActivitySampler?
     @Published private(set) var dashboardVisible = false
+    var analysisUSB = false {
+        didSet { if oldValue != analysisUSB { startPowerSampling() } }
+    }
     var needsPowerUSBDevices = false {
         didSet {
             // Start the detailed sample immediately and keep a single timer.
@@ -342,6 +345,7 @@ enum NetworkSamplingPolicy {
     }
 
     func stop(forQuit: Bool = false) {
+        if startsAutomatically { AnalysisStore.shared.interrupt(quit:forQuit) }
         if forQuit || paused || sleeping {
             powerSamplingTask?.cancel()
             powerSamplingTask = nil
@@ -380,6 +384,7 @@ enum NetworkSamplingPolicy {
                 guard let self, self.generation == token else { return }
                 // Prepare the chart only when visible. Publishing the sample
                 // once, after history and chart are ready, coalesces the UI.
+                AnalysisStore.shared.observe(sample, monitor:self)
                 self.history.append(sample)
                 let cutoff = sample.date.addingTimeInterval(-600)
                 self.history.removeAll { $0.date < cutoff }

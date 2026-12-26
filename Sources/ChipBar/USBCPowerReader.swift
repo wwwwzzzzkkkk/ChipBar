@@ -26,6 +26,8 @@ struct USBCDeviceLink: Identifiable, Equatable, Sendable {
     /// Physical port, only when an ancestor publishes an explicit UsbIOPort path.
     let portID: String?
     let linkGbps: Double?
+    // Local session only. Never persisted or sent to peers.
+    var deviceIdentity: String? = nil
 }
 
 struct USBCPowerSnapshot: Equatable, Sendable {
@@ -315,9 +317,15 @@ enum USBCPowerReader {
                 guard value.isFinite, value > 0 else { return nil }
                 return value / 1_000_000_000
             }
+            var identity: String?
+            if let serial = props["USB Serial Number"] as? String,
+               Set(serial.filter { $0.isLetter || $0.isNumber }).count >= 3,
+               let vendor = props["idVendor"] as? NSNumber, let model = props["idProduct"] as? NSNumber {
+                identity = "\(vendor)/\(model)/\(serial)"
+            }
             result.append(USBCDeviceLink(id: location, name: name,
                                         portID: physicalPortName(of: service),
-                                        linkGbps: linkGbps))
+                                        linkGbps: linkGbps, deviceIdentity:identity))
         }
         return result.sorted { $0.name < $1.name }
     }
