@@ -140,7 +140,7 @@ struct AnalysisArchive: Codable {
     func show(_ monitor: Monitor, page: Int = 0) {
         self.page = page
         if window == nil {
-            let win = NSWindow(contentRect: NSRect(x:0,y:0,width:800,height:570),
+            let win = NSWindow(contentRect: NSRect(x:0,y:0,width:920,height:640),
                                styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
             win.title = "ChipBar · 性能分析"
             win.isReleasedWhenClosed = false
