@@ -23,9 +23,34 @@ struct ApplicationUsageHistory {
     private var frames: [Frame] = []
     private var lastUptime: TimeInterval?
 
+    private var gaps: [Range<Date>] = []
+    private var suspendedAt: Date?
+    private var resumedAt: Date?
+
+    mutating func suspend(at date: Date) {
+        if suspendedAt == nil { suspendedAt = date }
+    }
+
+    mutating func resume(at date: Date) {
+        guard let start = suspendedAt else { return }
+        suspendedAt = nil
+        gaps.removeAll { date.timeIntervalSince($0.upperBound) > TrendTimeWindow.duration }
+        if start < date { gaps.append(start..<date) }
+        resumedAt = date
+        lastUptime = nil
+    }
+
+    private func uninterrupted(_ start: Date, _ end: Date) -> Bool {
+        if let suspendedAt, end >= suspendedAt { return false }
+        return !gaps.contains { $0.lowerBound <= end && $0.upperBound > start }
+    }
+
     mutating func record(_ snapshot: ActivitySnapshot, at date: Date, includesCPU: Bool) -> Bool {
+        guard suspendedAt == nil, date >= (resumedAt ?? .distantPast) else { return false }
         if let lastUptime, snapshot.sampledAt - lastUptime < Self.interval - 0.05 { return false }
         lastUptime = snapshot.sampledAt
+        let includesCPU = includesCPU && resumedAt == nil
+        resumedAt = nil
         let apps = snapshot.rows.filter { $0.appPath != nil }
         let cpuReadings = includesCPU ? apps.compactMap { row -> CPUReading? in
             guard let percent = row.cpuPercent, percent.isFinite, percent >= 0 else { return nil }
@@ -47,7 +72,8 @@ struct ApplicationUsageHistory {
     func nearest(to date: Date, in timeline: TrendTimeWindow) -> Frame? {
         guard timeline.fraction(for: date) != nil else { return nil }
         let matching = frames.filter {
-            $0.date >= timeline.start && abs(date.timeIntervalSince($0.date)) <= matchTolerance
+            $0.date >= timeline.start && abs(date.timeIntervalSince($0.date)) <= matchTolerance &&
+                uninterrupted(min(date, $0.date), max(date, $0.date))
         }
         return matching.min {
             abs(date.timeIntervalSince($0.date)) < abs(date.timeIntervalSince($1.date))
@@ -55,6 +81,7 @@ struct ApplicationUsageHistory {
     }
 
     func growth(ending end: Date) -> [CPUReading] {
+        guard uninterrupted(end.addingTimeInterval(-60), end) else { return [] }
         func means(_ end: Date) -> [String: CPUReading] {
             let slice = frames.filter { $0.date <= end && $0.date > end.addingTimeInterval(-30) }
             guard slice.count >= 2 else { return [:] }
@@ -65,7 +92,7 @@ struct ApplicationUsageHistory {
         }
         let window = frames.filter { $0.date <= end && $0.date > end.addingTimeInterval(-60) }
         guard let first = window.first, let last = window.last,
-              end.timeIntervalSince(first.date) >= 50, end.timeIntervalSince(last.date) <= 10,
+              end.timeIntervalSince(first.date) >= 50, end.timeIntervalSince(last.date) <= matchTolerance,
               zip(window,window.dropFirst()).allSatisfy({ $1.date.timeIntervalSince($0.date) <= 12 && !$1.cpuReadings.isEmpty })
         else { return [] }
         let before = means(end.addingTimeInterval(-30))
@@ -77,6 +104,7 @@ struct ApplicationUsageHistory {
     }
 
     func cpuTop(in period: PowerHistoryComparison.Period) -> [CPUReading]? {
+        guard uninterrupted(period.start, Date(timeIntervalSinceReferenceDate: period.end.timeIntervalSinceReferenceDate.nextDown)) else { return nil }
         let usable = frames.filter { period.contains($0.date) && !$0.cpuReadings.isEmpty }
         guard usable.count >= 2 else { return nil }
         let byApp = Dictionary(grouping: usable.flatMap(\.cpuReadings), by: \.id)

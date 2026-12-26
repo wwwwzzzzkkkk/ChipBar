@@ -234,7 +234,7 @@ actor ApplicationActivitySampler {
     private var inFlightSample: Task<ActivitySnapshot, Never>?
     private var inFlightToken = UUID()
     private var visibleWatchers = 0
-    private var historyNeedsCPUBaseline = false
+    private var minimumHistoryUptime: TimeInterval = 0
 
     func watch(interval: Int, includeGPU: Bool) async {
         visibleWatchers += 1
@@ -275,20 +275,27 @@ actor ApplicationActivitySampler {
     }
 
     func resetHistoryContinuity() {
-        historyNeedsCPUBaseline = true
+        history.suspend(at: Date())
+        minimumHistoryUptime = .infinity
+    }
+
+    func resumeHistory() {
+        guard minimumHistoryUptime == .infinity else { return }
+        history.resume(at: Date())
+        minimumHistoryUptime = ProcessInfo.processInfo.systemUptime
     }
 
     private func publish(_ result: ActivitySnapshot) {
         guard snapshot.map({ result.sampledAt > $0.sampledAt }) ?? true else { return }
+        guard result.sampledAt >= minimumHistoryUptime else { return }
         AnalysisStore.shared.observeApps(result)
         snapshot = result
         let age = ProcessInfo.processInfo.systemUptime - result.sampledAt
         var updated = history
         if updated.record(result, at: Date().addingTimeInterval(-age),
-                          includesCPU: !historyNeedsCPUBaseline) {
+                          includesCPU: true) {
             history = updated
         }
-        historyNeedsCPUBaseline = false
     }
 
     private func sampleOnce(includeGPU: Bool) async -> ActivitySnapshot {

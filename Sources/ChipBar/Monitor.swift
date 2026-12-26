@@ -302,6 +302,7 @@ enum NetworkSamplingPolicy {
 
     private func startApplicationHistorySampling() {
         guard startsAutomatically, !paused, !sleeping, applicationHistoryTask == nil else { return }
+        ApplicationActivityModel.shared.resumeHistory()
         applicationHistoryTask = Task { [weak self] in
             while !Task.isCancelled, self != nil {
                 await ApplicationActivityModel.shared.refreshHistory()
@@ -352,7 +353,7 @@ enum NetworkSamplingPolicy {
             ChipBarPowerFlowModel.shared.resetHistoryContinuity()
             applicationHistoryTask?.cancel()
             applicationHistoryTask = nil
-            ApplicationActivityModel.shared.resetHistoryContinuity()
+            if startsAutomatically { ApplicationActivityModel.shared.resetHistoryContinuity() }
         }
         if forQuit {
             ssd.shutdown(); network.setPaused(true); menuDiskSampler = nil; menuDisk = nil

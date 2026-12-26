@@ -18,7 +18,37 @@ struct ApplicationUsageHistoryTests {
             _ = history.record(snapshot(rows,at:elapsed),at:date.addingTimeInterval(elapsed),includesCPU:true)
         }
         #expect(history.growth(ending:date.addingTimeInterval(60)).first?.percent == 60)
+        #expect(!history.growth(ending: date.addingTimeInterval(65)).isEmpty)
+        #expect(history.growth(ending: date.addingTimeInterval(65.001)).isEmpty)
         #expect(history.growth(ending:date.addingTimeInterval(80)).isEmpty)
+    }
+
+    @Test(arguments: [2.0, 120.0])
+    func pauseAndSleepSeparateHistorySegments(duration: Double) {
+        var history = ApplicationUsageHistory()
+        var counters = ActivityAccumulator()
+        let rows = counters.update(processes: processes(cpu: [1]), clients: [], time: 10)
+        let resume = date.addingTimeInterval(1 + duration)
+        let timeline = TrendTimeWindow(endingAt: resume.addingTimeInterval(30))
+        _ = history.record(snapshot(rows, at: 10), at: date, includesCPU: true)
+        history.suspend(at: date.addingTimeInterval(1))
+        #expect(history.nearest(to: date.addingTimeInterval(1), in: timeline) == nil)
+        #expect(history.nearest(to: date, in: timeline) != nil)
+        history.resume(at: resume)
+        #expect(history.nearest(to: resume, in: timeline) == nil)
+        let next = counters.update(processes: processes(cpu: [3]), clients: [], time: 12)
+        let accepted = history.record(snapshot(next, at: 12), at: resume, includesCPU: true)
+        #expect(accepted)
+        #expect(history.nearest(to: resume, in: timeline)?.cpu.isEmpty == true)
+        #expect(history.nearest(to: resume, in: timeline)?.memory.isEmpty == false)
+        #expect(history.nearest(to: resume.addingTimeInterval(-0.5), in: timeline) == nil)
+        for i in 1...2 {
+            let time = 12 + Double(i * 5)
+            let values = counters.update(processes: processes(cpu: [3 + Double(i)]), clients: [], time: time)
+            _ = history.record(snapshot(values, at: time), at: resume.addingTimeInterval(time - 12), includesCPU: true)
+        }
+        #expect(history.cpuTop(in: .init(centeredAt: resume, in: timeline)) == nil)
+        #expect(history.cpuTop(in: .init(centeredAt: resume.addingTimeInterval(15), in: timeline)) != nil)
     }
 
     @Test func resourceRankingKeepsFiveAndSkipsMissingCounters() {
