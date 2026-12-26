@@ -110,6 +110,36 @@ struct ApplicationUsageHistoryTests {
         #expect(afterGap.memory.count == 3)
     }
 
+    @MainActor @Test func trackingSurvivesReorderingAndSeparatesRelaunches() throws {
+        let store = AnalysisStore(file: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        var counters = ActivityAccumulator()
+        let rows = counters.update(processes: processes(cpu: [0, 0]), clients: [], time: 10)
+        let selected = try #require(rows.first)
+        store.track(selected)
+        store.observeApps(snapshot(Array(rows.reversed()), at: 15))
+        #expect(store.trail.map(\.id) == [selected.id, selected.id])
+        #expect(!store.ended)
+
+        var reused = selected
+        reused.oldestBirth += 1
+        store.observeApps(snapshot([reused], at: 20))
+        #expect(store.ended)
+        #expect(store.trail.count == 2)
+        store.track(reused)
+        #expect(!store.ended)
+        #expect(store.trail.map(\.oldestBirth) == [reused.oldestBirth])
+
+        var replacement = reused
+        replacement.oldestPID += 10
+        store.observeApps(snapshot([replacement], at: 25))
+        #expect(store.ended)
+        store.track(replacement)
+        store.observeApps(snapshot([], at: 30))
+        store.observeApps(snapshot([replacement], at: 35))
+        #expect(store.ended)
+        #expect(store.trail.count == 1)
+    }
+
     private func processes(cpu: [Double]) -> [ActivityProcess] {
         cpu.enumerated().map { offset, seconds in
             let index = offset + 1
