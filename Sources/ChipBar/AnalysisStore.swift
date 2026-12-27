@@ -97,15 +97,42 @@ struct BatchEntry: Codable {
     let seconds: Double?
 
     static func latest(_ entries: [Self]) throws -> [Self] {
-        var result: [String: [String: Self]] = [:]
-        for e in entries {
-            guard !e.batch.isEmpty, !e.job.isEmpty, e.attempt >= 0,
-                  ["planned","running","success","failed","unknown"].contains(e.state),
-                  (e.seconds ?? 0) >= 0 else { throw CocoaError(.fileReadCorruptFile) }
-            if let old = result[e.batch]?[e.job], old.attempt > e.attempt { continue }
-            result[e.batch, default: [:]][e.job] = e
+        struct Key: Hashable {
+            let batch: String
+            let job: String
         }
-        return result.values.flatMap { $0.values }.sorted { ($0.batch,$0.job) < ($1.batch,$1.job) }
+        var groups: [Key: [Self]] = [:]
+        for entry in entries {
+            guard !entry.batch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !entry.job.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  entry.attempt >= 0,
+                  ["planned","running","success","failed","unknown"].contains(entry.state),
+                  (entry.seconds ?? 0).isFinite, (entry.seconds ?? 0) >= 0
+            else { throw CocoaError(.fileReadCorruptFile) }
+            let key = Key(batch: entry.batch, job: entry.job)
+            if let attempt = groups[key]?.first?.attempt {
+                if attempt > entry.attempt { continue }
+                if attempt < entry.attempt { groups[key] = [] }
+            }
+            groups[key, default: []].append(entry)
+        }
+        return groups.values.map { rows in
+            let first = rows[0]
+            if rows.count == 1 { return first }
+            let states = Set(rows.map(\.state))
+            let nodes = Set(rows.compactMap(\.node))
+            // A manifest has no event timestamps. Never break ties by file order.
+            let state: String
+            if nodes.count > 1 || states.contains("unknown") || states.isSuperset(of: ["success", "failed"]) {
+                state = "unknown"
+            } else {
+                state = ["success", "failed", "running"].first(where: states.contains) ?? "planned"
+            }
+            let times = Set(rows.filter { $0.state == state }.compactMap(\.seconds))
+            return Self(batch: first.batch, job: first.job, attempt: first.attempt, state: state,
+                        node: nodes.count == 1 ? nodes.first : nil,
+                        seconds: nodes.count <= 1 && (state != "unknown" || states.count == 1) && times.count == 1 ? times.first : nil)
+        }.sorted { ($0.batch, $0.job) < ($1.batch, $1.job) }
     }
 }
 

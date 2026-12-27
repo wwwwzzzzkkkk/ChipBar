@@ -76,6 +76,30 @@ struct AnalysisTests {
         #expect(result.map(\.state) == ["running","unknown"])
         #expect(throws: CocoaError.self) { try BatchEntry.latest([item("A",1,"offline")]) }
     }
+    @Test func batchConflictsDoNotDependOnManifestOrder() throws {
+        func row(_ state: String, _ node: String = "Mini", _ seconds: Double = 8) -> BatchEntry {
+            BatchEntry(batch: "B", job: "A", attempt: 2, state: state, node: node, seconds: seconds)
+        }
+        let success = row("success")
+        for conflict in [row("failed"), row("success", "Book"), row("unknown")] {
+            for input in [[success, conflict, success], [conflict, success], [success, conflict]] {
+                let rows = try BatchEntry.latest(input)
+                #expect(rows.count == 1)
+                #expect(rows.first?.state == "unknown")
+                #expect(rows.first?.seconds == nil)
+            }
+        }
+        let complete = try BatchEntry.latest([success, success, row("running", "Mini", 3), row("planned")])
+        #expect(complete.first?.state == "success")
+        #expect(complete.first?.seconds == 8)
+        let disputed = try BatchEntry.latest([success, row("success", "Mini", 9)])
+        #expect(disputed.first?.seconds == nil)
+        let retry = BatchEntry(batch: "B", job: "A", attempt: 3, state: "running", node: "Book", seconds: nil)
+        let latest = try BatchEntry.latest([success, row("failed"), retry, success])
+        #expect(latest.first?.state == "running")
+        #expect(latest.first?.node == "Book")
+    }
+
     @Test func twoNodesAndRetries() throws {
         let manifest = """
         [{"batch":"Norway","node":"Mini","job":"A","attempt":1,"state":"failed"},

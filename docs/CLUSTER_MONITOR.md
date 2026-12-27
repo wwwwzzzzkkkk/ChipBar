@@ -169,3 +169,17 @@ preferably by writing a temporary file and atomically renaming it:
   cross-device connectivity without testing two physical Macs.
 - None of the existing macmon hardware samplers, power accounting, or
   WidgetKit kinds were changed.
+
+## 性能分析窗口的批次清单
+
+在「计算批次」中导入本地 JSON 数组。文件上限为 2,000,000 字节。点击「刷新」重新读取同一文件。以下示例中，工况 A 重试成功，B 仍待确认。
+
+```json
+[
+  {"batch":"demo","job":"A","attempt":1,"state":"failed","node":"Mini"},
+  {"batch":"demo","job":"A","attempt":2,"state":"success","node":"Book","seconds":68},
+  {"batch":"demo","job":"B","attempt":1,"state":"unknown"}
+]
+```
+
+每个批次内每个工况仅统计最大的非负整数 attempt。node 和 seconds 可省略。相同尝试的重复行合并，明确的 success 或 failed 优先于 running，running 优先于 planned。若同时出现成功和失败、出现 unknown 或指定了多个不同节点，则列为待确认。相同结果有多个不同用时时留空，不参与用时统计。远端离线或进程消失不会自动产生成功记录。
