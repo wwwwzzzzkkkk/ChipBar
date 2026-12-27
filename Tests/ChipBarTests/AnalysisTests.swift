@@ -27,6 +27,47 @@ struct AnalysisTests {
         #expect(event(360) == nil)
     }
 
+    @Test func minuteExportKeepsGapsAndSampleCounts() {
+        var first = PowerMinute(date: start)
+        first.add(10)
+        first.add(30)
+        var last = PowerMinute(date: start.addingTimeInterval(180))
+        last.add(0)
+        let csv = PowerMinute.csv([first, PowerMinute(date: start.addingTimeInterval(60)), last])
+        let lines = csv.components(separatedBy: "\r\n")
+        #expect(lines.count == 3)
+        #expect(lines.dropFirst().first?.hasSuffix("Z,20.0,30.0,2") == true)
+        #expect(lines.last?.hasSuffix("Z,0.0,0.0,1") == true)
+    }
+
+    @MainActor @Test func clearingMinutesPreservesTaskDetailsAndActiveRecording() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let old = UserDefaults.standard.object(forKey: "analysisDays")
+        defer { UserDefaults.standard.set(old, forKey: "analysisDays") }
+        let store = AnalysisStore(file: path)
+        store.retention = 1
+        let monitor = Monitor(start: false)
+        store.detailed = true
+        store.start("saved")
+        let now = Date()
+        for offset in [0.0, 61.0] {
+            let point = try Sample.decode(Data(#"{"all_power":10}"#.utf8), receivedAt: now.addingTimeInterval(offset))
+            store.observe(point, monitor: monitor)
+        }
+        store.finish()
+        store.start("active")
+        #expect(store.archive.minutes.count == 1)
+        store.clearMinutes()
+        #expect(store.active?.name == "active")
+        #expect(store.retention == 1)
+        store.interrupt(quit: true)
+        #expect(store.archive.minutes.isEmpty)
+        let restored = AnalysisStore(file: path)
+        #expect(restored.archive.records.last?.minutes.count == 2)
+        #expect(restored.archive.minutes.isEmpty)
+    }
+
     @Test func energyUsesObservedTime() throws {
         var record = WorkRecord(name:"fixture",start:start)
         var previous: Sample?

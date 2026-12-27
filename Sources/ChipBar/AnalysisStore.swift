@@ -9,6 +9,17 @@ struct PowerMinute: Codable {
     var count = 0
     var peak = 0.0
     var mean: Double { sum / Double(max(count, 1)) }
+    static func csv(_ points: [Self]) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var rows = ["start_utc,chip_mean_W,chip_peak_W,samples"]
+        for point in points where point.count > 0 {
+            rows.append([formatter.string(from: point.date), String(point.mean),
+                         String(point.peak), String(point.count)].joined(separator: ","))
+        }
+        return rows.joined(separator: "\r\n")
+    }
+
     mutating func add(_ watts: Double) {
         count += 1
         sum += watts
@@ -352,6 +363,13 @@ struct AlertTimer {
         if let currentMinute, retention > 0 { archive.minutes.append(currentMinute) }
         currentMinute = nil
     }
+    func clearMinutes() {
+        guard readable else { return }
+        currentMinute = nil
+        archive.minutes.removeAll()
+        save()
+    }
+
     func clear() {
         guard readable else { return }
         currentMinute = nil

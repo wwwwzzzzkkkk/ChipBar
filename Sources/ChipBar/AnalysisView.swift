@@ -12,6 +12,7 @@ struct AnalysisView: View {
   @State private var selected: UUID?
   @State var reference: UUID? = nil
   @State private var clearing = false
+  @State private var clearingMinutes = false
   @State private var scene = "日常"
   @State private var savedScenes: Set<String> = []
   @State private var batch: [BatchEntry] = []
@@ -175,7 +176,7 @@ struct AnalysisView: View {
           recordPicker("查看", selection: $selected, first: "最新记录")
           recordPicker("对比", selection: $reference, first: "不对比", excluding: current.id).disabled(
             saved.count < 2)
-          Button("导出 CSV") { export(current) }
+          Button("导出 CSV") { export("ChipBar.csv") { current.csv() } }
           Button {
             clearing = true
           } label: {
@@ -333,13 +334,13 @@ struct AnalysisView: View {
     }.analysisCard()
   }
 
-  private func export(_ item: WorkRecord) {
+  private func export(_ filename: String, content: () -> String) {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [.commaSeparatedText]
-    panel.nameFieldStringValue = "ChipBar.csv"
+    panel.nameFieldStringValue = filename
     guard panel.runModal() == .OK, let url = panel.url else { return }
     do {
-      try item.csv().write(to: url, atomically: true, encoding: .utf8)
+      try content().write(to: url, atomically: true, encoding: .utf8)
     } catch {
       store.error = error.localizedDescription
     }
@@ -419,6 +420,18 @@ struct AnalysisView: View {
           Text("没有采样的区间留空。").font(.caption).foregroundStyle(.secondary)
         }.analysisCard()
       }
+      HStack {
+        Button("导出分钟 CSV") {
+          export("ChipBar-Minutes.csv") { PowerMinute.csv(points) }
+        }
+        Button("清除分钟汇总", role: .destructive) { clearingMinutes = true }
+          .alert("清除所有长期趋势数据？", isPresented: $clearingMinutes) {
+            Button("取消", role: .cancel) {}
+            Button("清除", role: .destructive) { store.clearMinutes() }
+          } message: {
+            Text("将清除已保存及正在汇总的分钟数据。保留手动任务记录，并按当前设置继续采集。")
+          }
+      }.disabled(points.isEmpty)
       Text("每分钟结束时保存 · 本地记录文件 " + store.archiveSize)
       Text("缩短保留期将删除范围外的分钟汇总。手动保存的任务不受影响。").foregroundStyle(.secondary)
     }
