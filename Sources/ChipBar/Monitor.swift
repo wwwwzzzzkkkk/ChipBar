@@ -293,6 +293,7 @@ enum NetworkSamplingPolicy {
     }
 
     private func updateUSBTransfers() {
+        if !dashboardVisible && !analysisUSB { ChipBarPowerFlowModel.shared.endUSBObservation() }
         usbTransfers.setActive(shouldEnumerateUSBDevices)
     }
 

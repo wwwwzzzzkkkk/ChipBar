@@ -27,16 +27,18 @@ struct USBConnections {
 
 struct LiveUSBSection: View {
     let snapshot: USBCPowerSnapshot
+    let history: USBPowerHistory
     @ObservedObject var transfers: USBTransferModel
 
     var body: some View {
-        USBCPowerSection(snapshot: snapshot, speeds: transfers.rows)
+        USBCPowerSection(snapshot: snapshot, speeds: transfers.rows, history: history)
     }
 }
 
 struct USBCPowerSection: View {
     let snapshot: USBCPowerSnapshot
     let speeds: [ConnectionSpeed]
+    var history = USBPowerHistory()
     @State private var showsOtherPorts = false
     @State private var showsUnmappedDevices = false
 
@@ -62,7 +64,7 @@ struct USBCPowerSection: View {
             }
             ForEach(links.active) { port in
                 USBCPortRow(port: port, devices: links.devices[port.id] ?? [],
-                            speeds: links.rates[port.id] ?? [])
+                            speeds: links.rates[port.id] ?? [], session: history.sessions[port.id])
             }
             if let devices = links.devices[nil] {
                 DisclosureGroup(isExpanded: $showsUnmappedDevices) {
@@ -112,6 +114,7 @@ private struct USBCPortRow: View {
     let devices: [USBCDeviceLink]
     let speeds: [ConnectionSpeed]
 
+    let session: USBPowerSession?
     @State private var expanded = false
 
     var body: some View {
@@ -156,6 +159,10 @@ private struct USBCPortRow: View {
                 }
             }
             ForEach(speeds) { link in ConnectionRateRow(link: link) }
+            if let session {
+                Divider()
+                USBPowerDisclosure(session: session)
+            }
         }
         .font(.caption2)
         .monospacedDigit()
@@ -337,7 +344,9 @@ private struct PowerDisclosureDetails<Content: View>: View {
 
     var body: some View {
         USBDisclosureLayout(progress: expanded ? 1 : 0) {
-            content
+            // A disclosure may contain no chart while collapsed, or multiple idle ports.
+            VStack(alignment: .leading, spacing: 5) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .clipped()
         .opacity(expanded ? 1 : 0)
@@ -358,12 +367,13 @@ private struct USBDisclosureLayout: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let size = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        guard let child = subviews.first else { return .zero }
+        let size = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
         return CGSize(width: size.width, height: size.height * min(max(progress, 0), 1))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews[0].place(at: bounds.origin, anchor: .topLeading,
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
                           proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }

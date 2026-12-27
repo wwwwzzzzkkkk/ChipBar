@@ -332,8 +332,14 @@ actor ChipBarPowerSampler {
     @Published private(set) var events: [PowerHistoryEvent] = []
     private let sampler = ChipBarPowerSampler()
     private var eventHistory = PowerHistoryEvents()
+    private(set) var usbHistory = USBPowerHistory()
+
+    func endUSBObservation() {
+        usbHistory = USBPowerHistory()
+    }
 
     func resetHistoryContinuity() {
+        endUSBObservation()
         eventHistory.resetContinuity()
     }
 
@@ -354,6 +360,7 @@ actor ChipBarPowerSampler {
             if changed { events = eventHistory.events }
             if includesDetails && (monitor.dashboardVisible || monitor.analysisUSB) {
                 chipWattsAtReading = chipSample?.total
+                usbHistory.record(result.usb, at: ProcessInfo.processInfo.systemUptime)
                 AnalysisStore.shared.observeUSB(result.usb)
                 reading = result
             }
