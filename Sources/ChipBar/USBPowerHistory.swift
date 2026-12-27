@@ -133,7 +133,7 @@ struct USBPowerTrend: View {
             Canvas { context, size in
                 let width = size.width - 6, height = size.height - 6
                 var grid = Path()
-                for ratio in [0.0, 0.5, 1.0] {
+                for ratio: CGFloat in [0, 0.5, 1] {
                     grid.move(to: CGPoint(x: 3, y: 3 + ratio * height))
                     grid.addLine(to: CGPoint(x: width + 3, y: 3 + ratio * height))
                 }
@@ -142,8 +142,8 @@ struct USBPowerTrend: View {
                 var previous: CGPoint?
                 for point in points {
                     guard let watts = point.watts else { previous = nil; continue }
-                    let p = CGPoint(x: 3 + width * (point.time - from) / Double(window),
-                                    y: 3 + height * (1 - watts / scale))
+                    let p = CGPoint(x: 3 + width * CGFloat((point.time - from) / Double(window)),
+                                    y: 3 + height * CGFloat(1 - watts / scale))
                     if previous == nil {
                         line.move(to: p)
                         context.fill(Path(ellipseIn: CGRect(x: p.x - 1.8, y: p.y - 1.8, width: 3.6, height: 3.6)),
