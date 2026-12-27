@@ -475,6 +475,7 @@ struct AnalysisView: View {
               .font(.caption)
             }
           }
+          let timing = BatchTiming(latest: jobs)
           ForEach(jobs, id: \.job) { job in
             HStack {
               Text(job.job)
@@ -483,6 +484,9 @@ struct AnalysisView: View {
               Text("第 \(job.attempt) 次")
               Text(stateName(job.state))
               Text(val(job.seconds, "s"))
+            }
+            if let estimate = timing.remaining(for: job) {
+              BatchTimingLabel(estimate: estimate)
             }
           }
         }
@@ -586,5 +590,18 @@ extension View {
     padding(14).frame(maxWidth: .infinity, alignment: .leading)
       .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
       .overlay(RoundedRectangle(cornerRadius: 12).stroke(.secondary.opacity(0.16)))
+  }
+}
+
+
+struct BatchTimingLabel: View {
+  let estimate: (range: ClosedRange<Double>, count: Int)
+
+  var body: some View {
+    let range = estimate.range
+    Text(String(format: "快照时预计还需 %.1f–%.1f 秒 · 同节点同类成功样本 %d 项",
+                range.lowerBound, range.upperBound, estimate.count))
+      .font(.caption).foregroundStyle(.secondary)
+      .help("仅参考耗时长于当前已运行时间的同类任务，范围为最短至最长剩余时间。刷新清单后更新。")
   }
 }

@@ -100,6 +100,24 @@ struct AnalysisTests {
         #expect(latest.first?.node == "Book")
     }
 
+    @Test func remainingTimeRequiresComparableCompletedJobs() throws {
+        func job(_ id: String, _ time: Double, node: String = "Mini", workload: String? = "A",
+                 state: String = "success") -> BatchEntry {
+            BatchEntry(batch: "B", job: id, attempt: 1, state: state, node: node, seconds: time, workload: workload)
+        }
+        let running = job("run", 30, state: "running")
+        var jobs = (1...5).map { job(String($0), Double($0 * 10 + 30)) }
+        jobs += [jobs[0], job("short", 25), job("other", 100, node: "Book"),
+                 job("different", 200, workload: "C"), job("failed", 500, state: "failed"), running]
+        let timing = BatchTiming(latest: try BatchEntry.latest(jobs))
+        let result = try #require(timing.remaining(for: running))
+        #expect(result.count == 5)
+        #expect(result.range == 10...50)
+        #expect(timing.remaining(for: job("run", 40, state: "running")) == nil)
+        #expect(timing.remaining(for: job("run", 30, workload: nil, state: "running")) == nil)
+        #expect(timing.remaining(for: job("run", 30, state: "unknown")) == nil)
+    }
+
     @Test func twoNodesAndRetries() throws {
         let manifest = """
         [{"batch":"Norway","node":"Mini","job":"A","attempt":1,"state":"failed"},

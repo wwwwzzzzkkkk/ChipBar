@@ -183,3 +183,15 @@ preferably by writing a temporary file and atomically renaming it:
 ```
 
 每个批次内每个工况仅统计最大的非负整数 attempt。node 和 seconds 可省略。相同尝试的重复行合并，明确的 success 或 failed 优先于 running，running 优先于 planned。若同时出现成功和失败、出现 unknown 或指定了多个不同节点，则列为待确认。相同结果有多个不同用时时留空，不参与用时统计。远端离线或进程消失不会自动产生成功记录。
+
+### 单个运行工况的剩余时间
+
+在运行和成功条目中填写相同的可选字符串 workload，标识相同模型、工况规模、求解器版本和并行设置。运行条目的 seconds 表示清单生成时已运行的秒数，成功条目的 seconds 表示总用时。例如：
+
+```json
+{"batch":"demo","job":"C","attempt":1,"state":"running","node":"Mini","workload":"modelA-v1-8threads","seconds":30}
+```
+
+去重后只采用同批次、同节点、同 workload 且总用时超过当前已运行时间的成功工况。至少有 5 项时，分别用最短和最长用时减去已运行时间。例如 40、50、60、70、80 秒的样本在已运行 30 秒时给出 10 至 50 秒。已运行 40 秒时只剩 4 个符合条件的样本，此时隐藏估计。
+
+该范围是历史样本的观察范围，不保证实际完成时间。它随清单刷新更新，不包含排队、重试或整个批次的耗时。缺少节点、类型或已运行秒数时不显示估计。

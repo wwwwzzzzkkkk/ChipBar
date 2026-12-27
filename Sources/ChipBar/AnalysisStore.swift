@@ -95,6 +95,7 @@ struct BatchEntry: Codable {
     let state: String
     let node: String?
     let seconds: Double?
+    var workload: String? = nil
 
     static func latest(_ entries: [Self]) throws -> [Self] {
         struct Key: Hashable {
@@ -121,6 +122,7 @@ struct BatchEntry: Codable {
             if rows.count == 1 { return first }
             let states = Set(rows.map(\.state))
             let nodes = Set(rows.compactMap(\.node))
+            let workloads = Set(rows.compactMap(\.workload))
             // A manifest has no event timestamps. Never break ties by file order.
             let state: String
             if nodes.count > 1 || states.contains("unknown") || states.isSuperset(of: ["success", "failed"]) {
@@ -131,8 +133,50 @@ struct BatchEntry: Codable {
             let times = Set(rows.filter { $0.state == state }.compactMap(\.seconds))
             return Self(batch: first.batch, job: first.job, attempt: first.attempt, state: state,
                         node: nodes.count == 1 ? nodes.first : nil,
-                        seconds: nodes.count <= 1 && (state != "unknown" || states.count == 1) && times.count == 1 ? times.first : nil)
+                        seconds: nodes.count <= 1 && (state != "unknown" || states.count == 1) && times.count == 1 ? times.first : nil,
+                        workload: workloads.count == 1 ? workloads.first : nil)
         }.sorted { ($0.batch, $0.job) < ($1.batch, $1.job) }
+    }
+}
+
+/// Input is the latest attempt per job. Durations are relative to the manifest snapshot.
+struct BatchTiming {
+    private struct Group: Hashable {
+        let batch: String
+        let node: String
+        let workload: String
+
+        init?(_ job: BatchEntry) {
+            guard let node = job.node, let workload = job.workload,
+                  !node.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !workload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            self.batch = job.batch
+            self.node = node
+            self.workload = workload
+        }
+    }
+
+    private var samples: [Group: [Double]] = [:]
+
+    init(latest jobs: [BatchEntry]) {
+        for job in jobs where job.state == "success" {
+            guard let key = Group(job), let seconds = job.seconds, seconds > 0 else { continue }
+            samples[key, default: []].append(seconds)
+        }
+        samples = samples.mapValues { $0.sorted() }
+    }
+
+    func remaining(for job: BatchEntry) -> (range: ClosedRange<Double>, count: Int)? {
+        guard job.state == "running", let elapsed = job.seconds, let key = Group(job),
+              let times = samples[key] else { return nil }
+        // A shorter run could no longer match the observed elapsed time.
+        var low = 0, high = times.count
+        while low < high {
+            let middle = (low + high) / 2
+            if times[middle] <= elapsed { low = middle + 1 } else { high = middle }
+        }
+        guard times.count - low >= 5 else { return nil }
+        return ((times[low] - elapsed)...(times[times.count - 1] - elapsed), times.count - low)
     }
 }
 
