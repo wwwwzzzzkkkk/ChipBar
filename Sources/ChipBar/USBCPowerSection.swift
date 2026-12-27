@@ -8,6 +8,8 @@ struct USBConnections {
     let devices: [String?: [USBCDeviceLink]]
     let rates: [String?: [ConnectionSpeed]]
 
+    var unmappedDisks: [ConnectionSpeed] { rates[nil]?.filter(\.disk) ?? [] }
+
     init(snapshot: USBCPowerSnapshot, speeds: [ConnectionSpeed]) {
         let ids = Set(snapshot.ports.map(\.id))
         func known(_ id: String?) -> String? { id.flatMap { ids.contains($0) ? $0 : nil } }
@@ -23,6 +25,15 @@ struct USBConnections {
     }
 }
 
+struct LiveUSBSection: View {
+    let snapshot: USBCPowerSnapshot
+    @ObservedObject var transfers: USBTransferModel
+
+    var body: some View {
+        USBCPowerSection(snapshot: snapshot, speeds: transfers.rows)
+    }
+}
+
 struct USBCPowerSection: View {
     let snapshot: USBCPowerSnapshot
     let speeds: [ConnectionSpeed]
@@ -34,9 +45,15 @@ struct USBCPowerSection: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "cable.connector").foregroundStyle(.teal)
-                Text("USB-C 对外供电").font(.caption.weight(.semibold))
+                Text(snapshot.partialPower ? ChipBarLocale.choose("USB-C measured", "USB-C 已测供电")
+                     : ChipBarLocale.choose("USB-C output", "USB-C 对外供电")).font(.caption.weight(.semibold))
+                if snapshot.partialPower {
+                    Text("\(snapshot.measuredCount)/\(snapshot.ports.count)")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .help(ChipBarLocale.choose("Measured ports / all ports", "已测端口数 / 全部端口数"))
+                }
                 Spacer()
-                Text(USBCFormat.watts(snapshot.totalWatts, precision: 2) + " W")
+                Text(USBCFormat.power(snapshot.totalWatts))
                     .font(.system(size: 16, weight: .semibold, design: .rounded))
                     .monospacedDigit()
             }
@@ -77,11 +94,10 @@ struct USBCPowerSection: View {
         .padding(12)
         .glassTile(radius: 26)
 
-        if let other = links.rates[nil] {
+        let other = links.unmappedDisks
+        if !other.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text(other.contains(where: \.disk)
-                     ? ChipBarLocale.choose("Other connections", "其他连接")
-                     : ChipBarLocale.choose("Network connections", "网络连接"))
+                Text(ChipBarLocale.choose("Unmapped drives", "未关联端口的硬盘"))
                     .font(.caption.weight(.semibold))
                 ForEach(other) { link in ConnectionRateRow(link: link) }
             }
@@ -96,41 +112,54 @@ private struct USBCPortRow: View {
     let devices: [USBCDeviceLink]
     let speeds: [ConnectionSpeed]
 
+    @State private var expanded = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 7) {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
                 Text(port.label).fontWeight(.semibold)
-                Text(port.protocolName).foregroundStyle(.secondary)
+                Text(port.protocolName).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 2)
-                Text(USBCFormat.watts(port.watts, precision: 2) + " W")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                Text(port.watts == nil ? ChipBarLocale.choose("Power N/A", "功率未读取") : USBCFormat.power(port.watts))
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(port.watts == nil ? Color.secondary : .primary)
             }
             .font(.caption)
             HStack {
                 Text(ChipBarLocale.choose("Port max", "规格上限")).foregroundStyle(.secondary)
                 Text(USBCFormat.speed(port.maximumGbps))
                 Spacer()
-                if port.currentGbps != nil || devices.isEmpty {
-                    Text(ChipBarLocale.choose("Current link", "当前连接")).foregroundStyle(.secondary)
-                    Text(USBCFormat.speed(port.currentGbps))
+                Text(ChipBarLocale.choose("Negotiated", "协商速率")).foregroundStyle(.secondary)
+                Text(USBCFormat.speed(port.currentGbps)).fontWeight(.semibold)
+            }
+            if let voltage = port.voltage, let current = port.current {
+                HStack {
+                    Text(ChipBarLocale.choose("Power output", "对外供电")).foregroundStyle(.secondary)
+                    Text(String(format: "%.2f V · %.3f A", voltage, current))
                 }
             }
-            // Hubs can carry several different device links. Never promote
-            // the fastest downstream device to a negotiated upstream rate.
-            USBDeviceRows(devices: devices)
-            HStack {
-                Text(ChipBarLocale.choose("Power output", "对外供电")).foregroundStyle(.secondary)
-                if let voltage = port.voltage, let current = port.current {
-                    Text(String(format: "%.2f V · %.3f A", voltage, current))
+            if !devices.isEmpty {
+                Divider()
+                if devices.count == 1, devices.first?.hubID == nil {
+                    USBDeviceRows(devices: devices)
                 } else {
-                    Text(ChipBarLocale.choose("Unavailable", "未提供"))
+                    DisclosureGroup(isExpanded: $expanded) {
+                        USBDeviceRows(devices: devices)
+                    } label: {
+                        let hubs = devices.filter { $0.hubID != nil }.count
+                        let count = devices.count - hubs
+                        Label(ChipBarLocale.choose("\(count) devices · \(hubs) hubs",
+                                                   "\(count) 个设备 · \(hubs) 个集线器"),
+                              systemImage: "point.3.connected.trianglepath.dotted")
+                            .font(.caption.weight(.medium))
+                    }.disclosureGroupStyle(PowerDisclosureStyle())
                 }
             }
             ForEach(speeds) { link in ConnectionRateRow(link: link) }
         }
         .font(.caption2)
         .monospacedDigit()
-        .padding(10)
+        .padding(11)
         .background(Color.primary.opacity(0.045),
                     in: RoundedRectangle(cornerRadius: 13, style: .continuous))
     }
@@ -180,19 +209,56 @@ struct USBDeviceGroup: Identifiable {
     }
 }
 
-private struct USBDeviceRows: View {
+/// Registry order is arbitrary. Visit each group once even for incomplete or cyclic input.
+struct USBTreeRow: Identifiable {
+    let group: USBDeviceGroup
+    let depth: Int
+    var id: USBDeviceGroup.Key { group.id }
+
+    static func rows(_ devices: [USBCDeviceLink]) -> [Self] {
+        let groups = USBDeviceGroup.grouped(devices)
+        let children = Dictionary(grouping: groups, by: { $0.id.parent })
+        var seen = Set<USBDeviceGroup.Key>()
+        var result: [Self] = []
+        func visit(_ root: USBDeviceGroup) {
+            var pending = [(root, 0)]
+            while let (group, depth) = pending.popLast() {
+                guard seen.insert(group.id).inserted else { continue }
+                result.append(Self(group: group, depth: depth))
+                if let hub = group.id.hub {
+                    for child in (children[hub] ?? []).reversed() { pending.append((child, depth + 1)) }
+                }
+            }
+        }
+        for root in children[nil] ?? [] { visit(root) }
+        for group in groups where !seen.contains(group.id) { visit(group) }
+        return result
+    }
+}
+
+struct USBDeviceRows: View {
     let devices: [USBCDeviceLink]
 
     var body: some View {
-        ForEach(USBDeviceGroup.grouped(devices)) { group in
-            HStack {
-                Text(group.id.name).lineLimit(1).truncationMode(.middle).help(group.id.name)
-                if group.count > 1 { Text("×\(group.count)").foregroundStyle(.secondary) }
-                Spacer(minLength: 4)
-                Text(group.id.role).foregroundStyle(.secondary).fixedSize()
-                Text(USBCFormat.speed(group.id.gbps)).monospacedDigit()
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(USBTreeRow.rows(devices)) { row in
+                HStack(spacing: 5) {
+                    if row.depth > 0 {
+                        Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
+                    }
+                    if let hub = row.id.hub {
+                        Text("#\(hub)").foregroundStyle(.secondary)
+                    }
+                    Text(row.id.name).lineLimit(1).truncationMode(.middle).help(row.id.name)
+                    if row.group.count > 1 { Text("×\(row.group.count)").foregroundStyle(.secondary) }
+                    Spacer(minLength: 4)
+                    Text(row.id.hub != nil ? ChipBarLocale.choose("Uplink", "上行")
+                         : ChipBarLocale.choose("Link", "设备连接")).foregroundStyle(.secondary)
+                    Text(USBCFormat.speed(row.id.gbps)).monospacedDigit().fixedSize()
+                }.padding(.leading, CGFloat(min(row.depth, 4)) * 10)
+                    .font(.caption).accessibilityElement(children: .combine)
+                    .accessibilityHint(row.id.role)
             }
-            .font(.caption2)
         }
     }
 }
@@ -231,6 +297,7 @@ private struct PowerDisclosureChevron: View {
 
     var body: some View {
         Image(systemName: "chevron.down")
+            .foregroundStyle(.secondary)
             .rotationEffect(.degrees(expanded ? -180 : 0))
             .animation(reduceMotion ? nil : SidePanelNavigationMotion.animation(opening: expanded), value: expanded)
             .accessibilityHidden(true)
@@ -302,6 +369,11 @@ private struct USBDisclosureLayout: Layout {
 }
 
 enum USBCFormat {
+    static func power(_ watts: Double?) -> String {
+        guard let watts, watts.isFinite, watts >= 0 else { return ChipBarLocale.choose("Unavailable", "未读取") }
+        return Self.watts(watts, precision: 2) + " W"
+    }
+
     static func watts(_ watts: Double?, precision: Int) -> String {
         guard let watts, watts.isFinite, watts >= 0 else { return "—" }
         return String(format: "%.*f", precision, watts)

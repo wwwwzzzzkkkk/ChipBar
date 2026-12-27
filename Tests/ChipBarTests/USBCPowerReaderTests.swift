@@ -91,4 +91,52 @@ struct USBCPowerReaderTests {
         #expect(USBCFormat.speed(40) == "40 Gb/s")
         #expect(USBCFormat.watts(nil, precision: 2) == "—")
     }
+
+    @Test func measuredOutputsIncludeZeroButNeverAssumeMissingIsZero() {
+        let snapshot = USBCPowerSnapshot(ports: [port("a", watts: 0), port("b", watts: nil)])
+        #expect(snapshot.partialPower)
+        #expect(snapshot.measuredCount == 1)
+        #expect(!USBCPowerSnapshot(ports: [port("a", watts: nil)]).partialPower)
+        #expect(!USBCPowerSnapshot(ports: [port("a", watts: 0)]).partialPower)
+        #expect(USBCFormat.power(nil) != USBCFormat.power(0))
+        #expect(USBCFormat.power(0) == "0.00 W")
+    }
+
+    @Test func deviceTreeOrdersChildrenAndResistsBrokenParentLinks() {
+        let rows = USBTreeRow.rows([
+            .init(id: 1, name: "Audio", portID: "a", linkGbps: 0.012, parentHubID: 2),
+            .init(id: 2, name: "Nested", portID: "a", linkGbps: 0.48, hubID: 2, parentHubID: 1),
+            .init(id: 3, name: "Root", portID: "a", linkGbps: 10, hubID: 1),
+            .init(id: 4, name: "Loop", portID: "a", linkGbps: nil, hubID: 3, parentHubID: 3)
+        ])
+        #expect(rows.map(\.id.name) == ["Root", "Nested", "Audio", "Loop"])
+        #expect(rows.map(\.depth) == [0, 1, 2, 0])
+        #expect(rows.map(\.id.gbps) == [10, 0.48, 0.012, nil])
+    }
+
+    @Test func onlyUnmappedDrivesAppearOutsidePortCards() {
+        let items = [
+            ConnectionSpeed(id: "en0", displayName: "Wi-Fi", portID: nil, disk: false, incoming: nil, outgoing: nil),
+            ConnectionSpeed(id: "disk2", displayName: "SSD", portID: nil, disk: true, incoming: nil, outgoing: nil)
+        ]
+        #expect(USBConnections(snapshot: .init(), speeds: items).unmappedDisks.map(\.id) == ["disk2"])
+    }
+
+    @MainActor @Test func transferSamplingFollowsBothConsumersAndPause() {
+        let monitor = Monitor(start: false)
+        monitor.analysisWindowVisible = true
+        monitor.analysisUSBPage = true
+        #expect(monitor.usbTransfers.active)
+        monitor.needsPowerUSBDevices = true
+        monitor.setDashboardVisible(true)
+        monitor.analysisWindowVisible = false
+        #expect(monitor.usbTransfers.active)
+        monitor.togglePause()
+        #expect(!monitor.usbTransfers.active)
+        monitor.togglePause()
+        #expect(monitor.usbTransfers.active)
+        monitor.needsPowerUSBDevices = false
+        #expect(!monitor.usbTransfers.active)
+        monitor.stop(forQuit: true)
+    }
 }

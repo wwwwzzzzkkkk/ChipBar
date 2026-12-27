@@ -45,6 +45,9 @@ struct USBCPowerSnapshot: Equatable, Sendable {
         guard !readings.isEmpty else { return nil }
         return readings.reduce(0, +)
     }
+    var measuredCount: Int { ports.filter { $0.watts != nil }.count }
+    var partialPower: Bool { measuredCount > 0 && measuredCount < ports.count }
+
     var sourcingPorts: [USBCPortMeasurement] {
         ports.filter(\.isSourcing).sorted { ($0.watts ?? 0) > ($1.watts ?? 0) }
     }
@@ -193,9 +196,8 @@ enum USBCPowerReader {
             ))
         }
         ports.sort {
-            if $0.isSourcing != $1.isSourcing { return $0.isSourcing }
-            if $0.isConnected != $1.isConnected { return $0.isConnected }
-            return ($0.number ?? Int.max) < ($1.number ?? Int.max)
+            let lhs = $0.number ?? Int.max, rhs = $1.number ?? Int.max
+            return lhs == rhs ? $0.id < $1.id : lhs < rhs
         }
         // Deep USB device/ancestor enumeration is only needed while the
         // power sidecar is visible, not on every idle Home refresh.

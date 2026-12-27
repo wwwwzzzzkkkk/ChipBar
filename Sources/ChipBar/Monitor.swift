@@ -65,6 +65,7 @@ enum NetworkSamplingPolicy {
     private(set) var menuDisk: DiskActivitySnapshot?
     private var menuDiskSampler: DiskActivitySampler?
     @Published private(set) var dashboardVisible = false
+    let usbTransfers = USBTransferModel()
     var analysisUSBPage = false {
         didSet { if analysisWindowVisible && oldValue != analysisUSBPage { startPowerSampling() } }
     }
@@ -79,6 +80,7 @@ enum NetworkSamplingPolicy {
         didSet {
             // Start the detailed sample immediately and keep a single timer.
             if needsPowerUSBDevices && !oldValue && dashboardVisible { startPowerSampling() }
+            else { updateUSBTransfers() }
         }
     }
     private var powerSamplingTask: Task<Void, Never>?
@@ -286,11 +288,16 @@ enum NetworkSamplingPolicy {
             powerChart = PowerChartSnapshot.build(history: history, intervalMillis: interval)
         }
         dashboardVisible = visible
-        if visible || !startsAutomatically { startPowerSampling() }
+        if visible || !startsAutomatically { startPowerSampling() } else { updateUSBTransfers() }
         configureNetwork()
     }
 
+    private func updateUSBTransfers() {
+        usbTransfers.setActive(shouldEnumerateUSBDevices)
+    }
+
     private func startPowerSampling() {
+        updateUSBTransfers()
         powerSamplingTask?.cancel()
         powerSamplingTask = nil
         guard !paused, !sleeping, startsAutomatically || dashboardVisible else { return }
@@ -355,6 +362,7 @@ enum NetworkSamplingPolicy {
     func stop(forQuit: Bool = false) {
         if startsAutomatically { AnalysisStore.shared.interrupt(quit:forQuit) }
         if forQuit || paused || sleeping {
+            usbTransfers.setActive(false)
             powerSamplingTask?.cancel()
             powerSamplingTask = nil
             ChipBarPowerFlowModel.shared.resetHistoryContinuity()

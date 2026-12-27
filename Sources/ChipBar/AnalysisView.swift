@@ -526,12 +526,13 @@ struct AnalysisView: View {
   }
   private var usb: some View {
     Group {
-      Text("端口事件 · 本次运行").font(.headline)
+      Text("端口与设备").font(.headline)
       Text("仅在设备身份、物理端口和活动传输模式一致时比较连接速率。低传输量也可能表示设备空闲。")
         .foregroundStyle(.secondary)
-      USBCPowerSection(snapshot: flow.reading.usb, speeds: [])
+      LiveUSBSection(snapshot: flow.reading.usb, transfers: monitor.usbTransfers)
         .onAppear { monitor.analysisUSBPage = true }
         .onDisappear { monitor.analysisUSBPage = false }
+      Text("端口事件 · 本次运行").font(.headline)
       USBEventList(events: store.usbLog, selection: $usbPort)
     }
   }

@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import ChipBarCore
 import IOKit
 import SystemConfiguration
@@ -10,6 +11,34 @@ struct ConnectionSpeed: Identifiable, Sendable {
     let disk: Bool
     let incoming: Double?
     let outgoing: Double?
+}
+
+/// One counter baseline for both USB views. Discard it across invisible periods.
+@MainActor final class USBTransferModel: ObservableObject {
+    @Published private(set) var rows: [ConnectionSpeed] = []
+    private var task: Task<Void, Never>?
+    var active: Bool { task != nil }
+
+    func setActive(_ visible: Bool) {
+        guard visible != active else { return }
+        guard visible else {
+            task?.cancel()
+            task = nil
+            rows = []
+            return
+        }
+        task = Task { [weak self] in
+            let sampler = ConnectionSpeedSampler()
+            while !Task.isCancelled {
+                let next = await sampler.sample()
+                guard !Task.isCancelled, self != nil else { return }
+                if !next.isEmpty || self?.rows.isEmpty == false { self?.rows = next }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
+        }
+    }
+
+    deinit { task?.cancel() }
 }
 
 /// Scoped to the visible port list. Each row has its own counter baseline.

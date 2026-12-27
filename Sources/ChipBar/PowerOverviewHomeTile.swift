@@ -47,14 +47,20 @@ struct PowerOverviewHomeTile: View {
                         .fill(Color.primary.opacity(0.13))
                         .frame(width: 1, height: compact ? 33 : 40)
                         .accessibilityHidden(true)
-                    powerValue("USB-C 输出", watts: reading.usb.totalWatts,
+                    powerValue(reading.usb.partialPower ? ChipBarLocale.choose("USB-C measured", "USB-C 已测") : "USB-C 输出", watts: reading.usb.totalWatts,
                                icon: "cable.connector", tint: outputTint)
                 }
 
                 HStack(spacing: 5) {
                     Text("每 3 秒刷新")
                     Spacer(minLength: 4)
-                    Text("\(reading.usb.sourcingPorts.count) 个 USB-C 供电端口")
+                    if reading.usb.measuredCount == 0 {
+                        Text(ChipBarLocale.choose("USB-C power unavailable", "USB-C 功率未读取"))
+                    } else if reading.usb.partialPower {
+                        Text(ChipBarLocale.choose("Measured", "已测") + " \(reading.usb.measuredCount)/\(reading.usb.ports.count)")
+                    } else {
+                        Text("\(reading.usb.sourcingPorts.count) 个 USB-C 供电端口")
+                    }
                 }
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
@@ -71,7 +77,7 @@ struct PowerOverviewHomeTile: View {
         .buttonStyle(ChipBarPressStyle())
         .accessibilityLabel(
             "\(inputTitle) \(USBCFormat.watts(inputWatts, precision: 1)) 瓦，" +
-            "USB-C 对外供电 \(USBCFormat.watts(reading.usb.totalWatts, precision: 2)) 瓦"
+            "USB-C 已测供电 \(USBCFormat.power(reading.usb.totalWatts))"
         )
         .accessibilityHint("显示电源与 USB-C 端口详情")
     }

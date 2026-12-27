@@ -5,14 +5,18 @@ on:
     paths: ["Sources/**", "Tests/**", "scripts/**", "VERSION", "Casks/**", "WidgetExtension/**", "Package.swift", ".github/workflows/chipbar-*.yml"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      intel:
+        description: Use an Intel runner if Apple Silicon hosts are unavailable
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   verify:
-    # ARM64-hosted runners may fail acquisition before running any steps.
-    # Build arm64 using the Intel host's Xcode cross-compiler, but run
-    # subprocess fault tests with an additional x86_64 binary on this host.
-    runs-on: macos-15-intel
+    # Keep a second runner pool available for manual retries during capacity outages.
+    runs-on: ${{ inputs.intel == true && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
@@ -37,10 +41,13 @@ jobs:
           test -s dist/ChipBar.app/Contents/Resources/zh-Hans.lproj/Localizable.strings
           test "$(plutil -extract CFBundleDevelopmentRegion raw dist/ChipBar.app/Contents/Info.plist)" = en
       - name: Build host-native test binary
-        run: swift build --build-system native -c release --arch x86_64
+        run: |
+          arch="$(uname -m)"
+          if [ "$arch" != "arm64" ]; then
+            swift build --build-system native -c release --arch "$arch"
+          fi
+          echo "CHIPBAR_DIAGNOSE_BINARY=$PWD/.build/$arch-apple-macosx/release/ChipBar" >> "$GITHUB_ENV"
       - name: Subprocess fault checks
-        env:
-          CHIPBAR_DIAGNOSE_BINARY: .build/x86_64-apple-macosx/release/ChipBar
         run: python3 scripts/integration.py
       - name: Package and verify signature
         run: python3 scripts/version.py package
