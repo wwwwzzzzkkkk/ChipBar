@@ -234,11 +234,16 @@ struct AlertTimer {
     @Published var tracking: ApplicationActivityRow?
     @Published var trail: [ApplicationActivityRow] = []
     @Published var ended = false
-    @Published var usbLog: [String] = []
+    struct USBEvent: Identifiable {
+        let id = UUID()
+        let port: String
+        let label: String
+        let text: String
+    }
+    @Published private(set) var usbLog: [USBEvent] = []
     private var previous: Sample?
-    private var deviceSpeeds: [String:Double] = [:]
-    private var previousLinks: [String: Double] = [:]
-    private var lastPorts: Set<String>?
+    private var deviceSpeeds: [String: (port: String, mode: Set<String>, speed: Double)] = [:]
+    private var lastPorts: [String: Bool] = [:]
     private var timers: [String: AlertTimer] = [:]
     private var online: [String: String] = [:]
     private var progress: [String: Double] = [:]
@@ -403,31 +408,33 @@ struct AlertTimer {
     }
 
     func observeUSB(_ usb:USBCPowerSnapshot) {
-        let ports = Set(usb.ports.filter { $0.isConnected || $0.isSourcing }.map(\.id))
-        var events: [String] = []
-        for p in usb.ports {
-            if let lastPorts, lastPorts.contains(p.id) != ports.contains(p.id) {
-                events.append(p.label + (ports.contains(p.id) ? " 已连接" : " 已断开"))
-            }
-            if let rate = p.currentGbps {
-                if let old = previousLinks[p.id], old != rate {
-                    events.append("\(p.label) · \(USBCFormat.speed(old)) → \(USBCFormat.speed(rate))")
-                }
-                previousLinks[p.id] = rate
-            }
-        }
-        let devices = Dictionary(grouping:usb.devices,by:\.deviceIdentity)
-        for (id,group) in devices {
-            guard let id, group.count == 1, let device = group.first, let speed = device.linkGbps else { continue }
-            if let old = deviceSpeeds[id], old != speed {
-                events.append(device.name + " · 设备连接 " + USBCFormat.speed(old) + " → " + USBCFormat.speed(speed))
-            }
-            deviceSpeeds[id] = speed
-        }
-        lastPorts = ports
-        for e in events {
-            usbLog.insert(Date().formatted(date:.omitted,time:.standard)+"  "+e,at:0)
+        let timestamp = Date().formatted(date: .omitted, time: .standard)
+        func log(_ port: USBCPortMeasurement, _ message: String) {
+            let text = timestamp + "  " + port.label + " · " + message
+            usbLog.insert(USBEvent(port: port.id, label: port.label, text: text), at: 0)
             if usbLog.count > 50 { usbLog.removeLast() }
+        }
+        for port in usb.ports {
+            if let old = lastPorts[port.id], old != port.isConnected {
+                log(port, port.isConnected ? "已连接" : "已断开")
+            }
+            lastPorts[port.id] = port.isConnected
+        }
+        let devices = Dictionary(grouping: usb.devices, by: \.deviceIdentity)
+        for (identity, group) in devices {
+            guard let identity else { continue }
+            guard group.count == 1, let device = group.first,
+                  let port = usb.ports.first(where: { $0.id == device.portID && $0.isConnected }),
+                  !port.activeTransports.isEmpty,
+                  let speed = device.linkGbps, speed.isFinite, speed > 0 else {
+                deviceSpeeds[identity] = nil
+                continue
+            }
+            if let old = deviceSpeeds[identity], old.port == port.id,
+               old.mode == port.activeTransports, old.speed != speed {
+                log(port, device.name + " · 设备连接 " + USBCFormat.speed(old.speed) + " → " + USBCFormat.speed(speed))
+            }
+            deviceSpeeds[identity] = (port.id, port.activeTransports, speed)
         }
     }
 

@@ -17,6 +17,8 @@ struct USBCPortMeasurement: Identifiable, Equatable, Sendable {
     let current: Double?
     let watts: Double?
 
+    var activeTransports: Set<String> = []
+
     var isSourcing: Bool { (watts ?? 0) > 0.05 }
 }
 
@@ -184,7 +186,8 @@ enum USBCPowerReader {
                 currentGbps: actual,
                 voltage: channel?.watts == nil ? nil : channel?.volts,
                 current: channel?.watts == nil ? nil : channel?.amps,
-                watts: channel?.watts
+                watts: channel?.watts,
+                activeTransports: Set(props["TransportsActive"] as? [String] ?? []).subtracting(["CC"])
             ))
         }
         ports.sort {

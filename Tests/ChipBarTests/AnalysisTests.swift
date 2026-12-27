@@ -151,17 +151,28 @@ struct AnalysisTests {
 
     @MainActor @Test func linkComparisonNeedsStableIdentity() {
         let store = AnalysisStore(file:FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
-        func observe(_ speed:Double, _ key:String?) {
-            let link = USBCDeviceLink(id:1,name:"Test",portID:nil,linkGbps:speed,deviceIdentity:key)
-            store.observeUSB(USBCPowerSnapshot(devices:[link]))
+        func observe(_ speed: Double, _ key: String?, _ mode: Set<String> = ["USB3"],
+                     port: String = "A", connected: Bool = true) {
+            let link = USBCDeviceLink(id: 1, name: "Test", portID: port, linkGbps: speed, deviceIdentity: key)
+            let socket = USBCPortMeasurement(id: port, label: port, number: 1, isConnected: connected,
+                protocolName: "USB-C", maximumGbps: nil, currentGbps: speed, voltage: nil,
+                current: nil, watts: nil, activeTransports: mode)
+            store.observeUSB(USBCPowerSnapshot(ports: [socket], devices: connected ? [link] : []))
         }
-        observe(10,nil)
-        observe(5,nil)
-        observe(10,"first")
-        observe(5,"second")
+        observe(10, nil)
+        observe(5, nil)
+        observe(10, "first")
+        observe(5, "second")
+        observe(5, "first", ["USB2"])
+        observe(10, "first", [])
+        observe(5, "first", port: "B")
+        observe(10, "first")
         #expect(store.usbLog.isEmpty)
-        observe(5,"first")
-        #expect(store.usbLog.count == 1)
+        observe(10, "first", connected: false)
+        observe(5, "first")
+        #expect(store.usbLog.count == 3)
+        #expect(store.usbLog.first?.text.contains("→") == true)
+        #expect(store.usbLog.allSatisfy { $0.port == "A" && !$0.text.contains("first") })
     }
 
     @MainActor @Test func archiveRoundTrip() throws {

@@ -15,6 +15,7 @@ struct AnalysisView: View {
   @State private var scene = "日常"
   @State private var savedScenes: Set<String> = []
   @State private var batch: [BatchEntry] = []
+  @State private var usbPort: String?
   @State private var batchURL: URL?
   @State private var imported: Date?
   @State private var align = false
@@ -513,13 +514,12 @@ struct AnalysisView: View {
   private var usb: some View {
     Group {
       Text("端口事件 · 本次运行").font(.headline)
-      Text("本页与电源侧栏可读取连接速率。端口变化可能来自更换设备，仅对可识别的设备比较重连速率。")
+      Text("仅在设备身份、物理端口和活动传输模式一致时比较连接速率。低传输量也可能表示设备空闲。")
         .foregroundStyle(.secondary)
       USBCPowerSection(snapshot: flow.reading.usb, speeds: [])
         .onAppear { monitor.analysisUSBPage = true }
         .onDisappear { monitor.analysisUSBPage = false }
-      if store.usbLog.isEmpty { placeholder("cable.connector", "暂无端口变化", "本次运行期间检测到的连接变化会显示在这里。") }
-      ForEach(Array(store.usbLog.enumerated()), id: \.offset) { _, event in Text(event) }
+      USBEventList(events: store.usbLog, selection: $usbPort)
     }
   }
   private var settings: some View {
@@ -610,5 +610,30 @@ struct BatchTimingLabel: View {
                 range.lowerBound, range.upperBound, estimate.count))
       .font(.caption).foregroundStyle(.secondary)
       .help("仅参考耗时长于当前已运行时间的同类任务，范围为最短至最长剩余时间。刷新清单后更新。")
+  }
+}
+
+struct USBEventList: View {
+  let events: [AnalysisStore.USBEvent]
+  @Binding var selection: String?
+
+  var body: some View {
+    let ports = Dictionary(grouping: events, by: \.port)
+    let selected = selection.flatMap { ports[$0] == nil ? nil : $0 }
+    VStack(alignment: .leading, spacing: 8) {
+      if events.isEmpty {
+        Text("暂无端口变化").foregroundStyle(.secondary)
+      } else {
+        Picker("最近 50 条事件", selection: Binding(get: { selected }, set: { selection = $0 })) {
+          Text("全部端口").tag(nil as String?)
+          ForEach(ports.keys.sorted(), id: \.self) { id in
+            Text(ports[id]?.first?.label ?? id).tag(Optional(id))
+          }
+        }.frame(maxWidth: 320)
+        ForEach(selected.flatMap { ports[$0] } ?? events) { event in
+          Text(event.text).monospacedDigit()
+        }
+      }
+    }
   }
 }
