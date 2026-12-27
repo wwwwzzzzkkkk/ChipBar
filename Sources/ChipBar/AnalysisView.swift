@@ -247,6 +247,8 @@ struct AnalysisView: View {
         item.start.formatted() + " – " + item.end.formatted() + "   ·   覆盖率 "
           + String(format: "%.1f%%", item.coverage * 100)
       ).foregroundStyle(.secondary)
+      Text(String(format: "有效采样 %.1f 秒 · 未覆盖 %.1f 秒", item.seconds, item.uncoveredSeconds))
+        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
       Divider()
       tiles(
         metrics, readings(item).enumerated().map { val($0.element, units[$0.offset]) }, columns: 3)
@@ -322,23 +324,11 @@ struct AnalysisView: View {
     panel.allowedContentTypes = [.commaSeparatedText]
     panel.nameFieldStringValue = "ChipBar.csv"
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    let fmt = ISO8601DateFormatter()
-    let numbers: [Double?] = [
-      item.duration, item.seconds, item.energy, item.average, item.peak, item.temperature,
-      item.memory,
-    ]
-    var lines = [
-      "start,end,elapsed_s,valid_s,chip_Wh,mean_W,peak_W,peak_C,peak_GiB",
-      ([fmt.string(from: item.start), fmt.string(from: item.end)]
-        + numbers.map { $0.map { String($0) } ?? "" }).joined(separator: ","),
-    ]
-    lines.append("time,mean_W,peak_W,samples")
-    for p in item.minutes {
-      lines.append("\(fmt.string(from:p.date)),\(p.mean),\(p.peak),\(p.count)")
+    do {
+      try item.csv().write(to: url, atomically: true, encoding: .utf8)
+    } catch {
+      store.error = error.localizedDescription
     }
-    for m in item.marks { lines.append(fmt.string(from: m) + ",marker") }
-    do { try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8) } catch
-    { store.error = error.localizedDescription }
   }
 
   @ViewBuilder private var tracking: some View {

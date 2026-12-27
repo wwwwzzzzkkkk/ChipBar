@@ -36,6 +36,38 @@ struct AnalysisTests {
         #expect(record.minutes.isEmpty)
         #expect(record.coverage == 0.5)
     }
+    @Test func csvPreservesCoverageAndSeparatesMinuteMeansFromIntegratedPower() throws {
+        var record = WorkRecord(name: "private task", start: start)
+        var previous: Sample?
+        for (time, watts) in [(0.0, 10.0), (1, 30), (4, 30), (10, 20)] {
+            let point = try sample(time, watts)
+            record.append(point, after: previous, gap: 5, details: true)
+            previous = point
+        }
+        record.marks = [start.addingTimeInterval(1.125)]
+        let csv = record.csv()
+        let rows = csv.components(separatedBy: "\r\n").map { $0.components(separatedBy: ",") }
+        try #require(rows.count == 4 && rows.allSatisfy { $0.count == 16 })
+        #expect(rows[1][3] == "4.0")
+        #expect(Double(rows[1][4]) == 110.0 / 3600)
+        #expect(rows[1][5] == "27.5")
+        #expect(rows[1][9] == "6.0")
+        #expect(rows[1][10] == "0.4")
+        #expect(rows[2][13] == "22.5")
+        #expect(rows[3][12].hasSuffix(".125Z"))
+        #expect(!csv.contains(record.name))
+        let restored = try JSONDecoder().decode(WorkRecord.self, from: JSONEncoder().encode(record))
+        #expect(restored.csv() == csv)
+    }
+
+    @Test func missingEnergyIsNotExportedAsZero() {
+        let record = WorkRecord(name: "empty", start: start, end: start.addingTimeInterval(5))
+        let fields = record.csv().components(separatedBy: "\r\n")[1].components(separatedBy: ",")
+        #expect(fields[4].isEmpty)
+        #expect(fields[5].isEmpty)
+        #expect(fields[9] == "5.0")
+    }
+
     @Test func deduplicateWithinBatch() throws {
         func item(_ batch:String,_ attempt:Int,_ state:String) -> BatchEntry {
             BatchEntry(batch:batch,job:"case01",attempt:attempt,state:state,node:nil,seconds:nil)

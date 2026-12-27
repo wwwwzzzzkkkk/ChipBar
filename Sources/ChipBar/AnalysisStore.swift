@@ -29,6 +29,7 @@ struct WorkRecord: Codable, Identifiable {
     var marks: [Date] = []
     var minutes: [PowerMinute] = []
     var duration: Double { max(0, end.timeIntervalSince(start)) }
+    var uncoveredSeconds: Double { max(0, duration - seconds) }
     var coverage: Double { duration > 0 ? min(1, seconds / duration) : 0 }
     var energy: Double? { seconds > 0 ? joules / 3600 : nil }
     var average: Double? { seconds > 0 ? joules / seconds : nil }
@@ -51,6 +52,34 @@ struct WorkRecord: Codable, Identifiable {
         guard dt > 0, dt <= gap else { return }
         seconds += dt
         joules += dt * (p + w) / 2
+    }
+}
+
+extension WorkRecord {
+    func csv() -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func number(_ value: Double?) -> String { value.map { String($0) } ?? "" }
+        let summary = [formatter.string(from: start), formatter.string(from: end),
+                       number(duration), number(seconds), number(energy), number(average),
+                       number(peak), number(temperature), number(memory), number(uncoveredSeconds),
+                       number(coverage), "summary", "", "", "", ""]
+        var rows = [
+            "start,end,elapsed_s,valid_s,chip_Wh,mean_W,peak_W,peak_C,peak_GiB,uncovered_s,coverage_ratio,row_type,time,minute_mean_W,minute_peak_W,samples",
+            summary.joined(separator: ",")
+        ]
+        // Minute means are sample averages. Only the summary uses time integration.
+        let emptySummary = Array(repeating: "", count: 11)
+        for point in minutes {
+            let detail = ["minute", formatter.string(from: point.date), number(point.mean),
+                          number(point.peak), String(point.count)]
+            rows.append((emptySummary + detail).joined(separator: ","))
+        }
+        for mark in marks {
+            let detail = ["marker", formatter.string(from: mark), "", "", ""]
+            rows.append((emptySummary + detail).joined(separator: ","))
+        }
+        return rows.joined(separator: "\r\n")
     }
 }
 
