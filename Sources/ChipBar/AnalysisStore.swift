@@ -185,6 +185,28 @@ struct AnalysisArchive: Codable {
     var minutes: [PowerMinute] = []
 }
 
+struct AlertTimer {
+    enum Event { case warning, recovery }
+    private var since: Date?
+    private var lastSent: Date?
+    private var warned = false
+
+    mutating func update(active: Bool, at now: Date, threshold: Double, cooldown: Double) -> Event? {
+        guard active else {
+            since = nil
+            defer { warned = false }
+            return warned ? .recovery : nil
+        }
+        let start = since ?? now
+        since = start
+        guard !warned, now.timeIntervalSince(start) >= threshold,
+              now.timeIntervalSince(lastSent ?? .distantPast) >= cooldown else { return nil }
+        warned = true
+        lastSent = now
+        return .warning
+    }
+}
+
 @MainActor final class AnalysisStore: ObservableObject {
     static let shared = AnalysisStore()
     @Published var page = 0
@@ -203,6 +225,12 @@ struct AnalysisArchive: Codable {
     @Published var alerts = false
     @Published var alertText = ""
     @Published var threshold = 120.0
+    @Published var cooldownMinutes = 5
+    @Published var recoveryAlerts = true
+    @Published var finishAlerts = true
+    @Published var memoryAlerts = true
+    @Published var offlineAlerts = true
+    @Published var progressAlerts = true
     @Published var tracking: ApplicationActivityRow?
     @Published var trail: [ApplicationActivityRow] = []
     @Published var ended = false
@@ -211,11 +239,9 @@ struct AnalysisArchive: Codable {
     private var deviceSpeeds: [String:Double] = [:]
     private var previousLinks: [String: Double] = [:]
     private var lastPorts: Set<String>?
-    private var warningSince: Date?
-    private var online = Set<String>()
-    private var progress: [String:(Double, Date)] = [:]
-    private var sent = Set<String>()
-    private var lastNotice: [String:Date] = [:]
+    private var timers: [String: AlertTimer] = [:]
+    private var online: [String: String] = [:]
+    private var progress: [String: Double] = [:]
     private var window: NSWindow?
     private let analysisDelegate = AnalysisWindowDelegate()
     private let writer = DispatchQueue(label:"ChipBar.analysis", qos:.utility)
@@ -283,12 +309,12 @@ struct AnalysisArchive: Codable {
         appRecordingStart = nil
         previous = nil
         save()
-        notify("记录结束 · " + record.name)
+        if finishAlerts { notify("记录结束 · " + record.name) }
     }
     func interrupt(quit: Bool) {
         needsAppBaseline = true
         previous = nil
-        warningSince = nil
+        timers.removeAll()
         progress.removeAll()
         if quit {
             commitMinute()
@@ -313,7 +339,7 @@ struct AnalysisArchive: Codable {
             currentMinute?.add(w)
         }
         if alerts {
-            ClusterMonitorService.shared.refreshAnalysisTasks()
+            if progressAlerts { ClusterMonitorService.shared.refreshAnalysisTasks() }
             checkAlerts(monitor, now: sample.date)
         }
     }
@@ -408,10 +434,9 @@ struct AnalysisArchive: Codable {
     func enableAlerts(_ enabled:Bool) {
         alerts = enabled
         alertText = ""
-        sent.removeAll()
         progress.removeAll()
         online.removeAll()
-        warningSince = nil
+        timers.removeAll()
         if enabled, Bundle.main.bundleIdentifier != nil {
             UNUserNotificationCenter.current().requestAuthorization(options:[.alert,.sound]) { granted,_ in
                 if !granted { Task { @MainActor in self.alertText = "通知未授权，仅在应用内显示" } }
@@ -428,36 +453,48 @@ struct AnalysisArchive: Codable {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:UUID().uuidString,content:content,trigger:nil),withCompletionHandler:nil)
     }
     private func checkAlerts(_ monitor: Monitor, now:Date) {
-        var issues = Set<String>()
-        if [.critical,.warning].contains(monitor.memoryPressure) {
-            if warningSince == nil { warningSince = now }
-            if let date = warningSince, now.timeIntervalSince(date) >= threshold { issues.insert("持续内存压力") }
-        } else { warningSince = nil }
+        var observed = Set<String>()
+        func check(_ key: String, _ label: String, active: Bool) {
+            observed.insert(key)
+            let event = timers[key, default: AlertTimer()].update(
+                active: active, at: now, threshold: threshold, cooldown: Double(cooldownMinutes * 60))
+            if event == .warning { notify(label) }
+            if event == .recovery && recoveryAlerts { notify("提醒解除 · " + label) }
+        }
+        if memoryAlerts, monitor.memoryPressure != .unknown {
+            check("memory", "持续内存压力", active: monitor.memoryPressure != .normal)
+        }
         let service = ClusterMonitorService.shared
         let peers = service.onlinePeers
-        if service.enabled {
-            online.formUnion(peers.map(\.id))
-            if !online.isSubset(of: Set(peers.map(\.id))) { issues.insert("配对设备离线") }
+        if offlineAlerts && service.enabled {
+            let paired = service.pairedIDs
+            online = online.filter { paired.contains($0.key) }
+            for peer in peers { online[peer.id] = peer.name }
+            let connected = Set(peers.map(\.id))
+            for (id, name) in online {
+                check("peer/" + id, name + " · 配对设备离线", active: !connected.contains(id))
+            }
         } else { online.removeAll() }
-        var live = Set<String>()
-        for node in [service.localNode]+peers {
-            for task in node.tasks {
-                guard let p = task.progress, p < 1 else { continue }
-                let key = node.id + "/" + task.id
-                live.insert(key)
-                if let (old,date) = progress[key], old == p {
-                    if now.timeIntervalSince(date) >= threshold { issues.insert(node.name+" · "+task.title+" 进度未更新") }
-                } else { progress[key] = (p,now) }
+        var current: [String: Double] = [:]
+        if progressAlerts {
+            for node in [service.localNode] + peers {
+                for task in node.tasks {
+                    guard let value = task.progress else { continue }
+                    let key = "task/" + node.id + "/" + task.id
+                    current[key] = value
+                    let label = node.name + " · " + task.title + " 进度未更新"
+                    if let old = progress[key], value < old {
+                        timers[key] = nil
+                    } else if let old = progress[key], value > old {
+                        check(key, label, active: false)
+                    }
+                    if value < 1 { check(key, label, active: true) }
+                }
             }
         }
-        progress = progress.filter { live.contains($0.key) }
-        for key in sent.subtracting(issues) { notify("提醒解除 · "+key) }
-        sent.formIntersection(issues)
-        for key in issues.subtracting(sent) where now.timeIntervalSince(lastNotice[key] ?? .distantPast) >= 300 {
-            notify(key)
-            lastNotice[key] = now
-            sent.insert(key)
-        }
+        progress = current
+        // Missing telemetry, removed pairings and disabled checks are not recoveries.
+        timers = timers.filter { observed.contains($0.key) }
     }
 }
 

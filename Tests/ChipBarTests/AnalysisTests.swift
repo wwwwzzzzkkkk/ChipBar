@@ -8,6 +8,25 @@ struct AnalysisTests {
     func sample(_ time:Double,_ watts:Double) throws -> Sample {
         try Sample.decode(Data("{\"all_power\":\(watts)}".utf8),receivedAt:start.addingTimeInterval(time))
     }
+    @Test func alertsRequireContinuousEvidenceAndRespectCooldown() {
+        var timer = AlertTimer()
+        func event(_ time: Double, _ active: Bool = true) -> AlertTimer.Event? {
+            timer.update(active: active, at: start.addingTimeInterval(time), threshold: 30, cooldown: 120)
+        }
+        #expect(event(0) == nil)
+        #expect(event(29, false) == nil)
+        #expect(event(30) == nil)
+        #expect(event(59) == nil)
+        #expect(event(60) == .warning)
+        #expect(event(61) == nil)
+        #expect(event(62, false) == .recovery)
+        #expect(event(63, false) == nil)
+        #expect(event(64) == nil)
+        #expect(event(179) == nil)
+        #expect(event(180) == .warning)
+        #expect(event(360) == nil)
+    }
+
     @Test func energyUsesObservedTime() throws {
         var record = WorkRecord(name:"fixture",start:start)
         var previous: Sample?

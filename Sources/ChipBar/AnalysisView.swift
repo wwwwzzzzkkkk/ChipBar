@@ -542,12 +542,19 @@ struct AnalysisView: View {
       }.analysisCard()
       VStack(alignment: .leading, spacing: 12) {
         Label("提醒", systemImage: "bell").font(.headline)
-        Toggle(
-          "本次运行提醒 · 记录结束、持续内存压力、配对设备离线、任务进度未更新",
-          isOn: Binding(get: { store.alerts }, set: { store.enableAlerts($0) }))
-        Stepper(
-          "持续阈值 \(Int(store.threshold)) 秒 · 同类提醒间隔 5 分钟", value: $store.threshold, in: 30...900,
-          step: 30)
+        Toggle("本次运行开启提醒", isOn: Binding(get: { store.alerts }, set: { store.enableAlerts($0) }))
+        if store.alerts {
+          Toggle("记录结束", isOn: $store.finishAlerts)
+          Toggle("持续内存压力", isOn: $store.memoryAlerts)
+          Toggle("配对设备离线", isOn: $store.offlineAlerts)
+          Toggle("任务进度未更新", isOn: $store.progressAlerts)
+          if store.memoryAlerts || store.offlineAlerts || store.progressAlerts {
+            Stepper("异常持续 \(Int(store.threshold)) 秒后提醒", value: $store.threshold, in: 30...900, step: 30)
+            Stepper("同一异常再次提醒间隔 \(store.cooldownMinutes) 分钟",
+                    value: $store.cooldownMinutes, in: 1...60)
+            Toggle("异常解除时通知", isOn: $store.recoveryAlerts)
+          }
+        }
       }.analysisCard()
       Button("清除全部本地记录与分钟汇总", role: .destructive) { clearing = true }
         .alert("清除全部已保存记录？", isPresented: $clearing) {

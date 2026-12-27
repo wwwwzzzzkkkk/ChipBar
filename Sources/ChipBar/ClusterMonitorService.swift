@@ -207,6 +207,8 @@ struct ClusterPairingCandidate: Equatable {
         publishNearby()
     }
 
+    var pairedIDs: Set<String> { Set(trusted.keys) }
+
     var onlinePeers: [ClusterNodeReadout] {
         peers.filter { $0.isOnline() && enabled }
     }
