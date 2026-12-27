@@ -202,6 +202,9 @@ struct AlertTimer {
     private var lastSent: Date?
     private var warned = false
 
+    // A changed reading must be confirmed before timing an alert or announcing a recovery.
+    mutating func awaitingConfirmation() { since = nil }
+
     mutating func update(active: Bool, at now: Date, threshold: Double, cooldown: Double) -> Event? {
         guard active else {
             since = nil
@@ -242,6 +245,12 @@ struct AlertTimer {
     @Published var memoryAlerts = true
     @Published var offlineAlerts = true
     @Published var progressAlerts = true
+    @Published var usbSpeedAlerts = false {
+        didSet { if !usbSpeedAlerts { usbAlertTimers.removeAll() } }
+    }
+    @Published private(set) var usbComparisons: [USBLinkComparison] = []
+    private var usbDiagnostics = USBLinkDiagnostics()
+    private var usbAlertTimers: [UUID: AlertTimer] = [:]
     @Published var tracking: ApplicationActivityRow?
     @Published var trail: [ApplicationActivityRow] = []
     @Published var ended = false
@@ -328,6 +337,7 @@ struct AlertTimer {
         if finishAlerts { notify("记录结束 · " + record.name) }
     }
     func interrupt(quit: Bool) {
+        interruptUSBComparison()
         needsAppBaseline = true
         previous = nil
         timers.removeAll()
@@ -425,8 +435,20 @@ struct AlertTimer {
         if trail.count > 120 { trail.removeFirst() }
     }
 
-    func observeUSB(_ usb:USBCPowerSnapshot) {
-        let timestamp = Date().formatted(date: .omitted, time: .standard)
+    func interruptUSBComparison() {
+        usbDiagnostics.interrupt()
+        usbAlertTimers.removeAll()
+        if !usbComparisons.isEmpty { usbComparisons = [] }
+    }
+
+    func resetUSBComparison() {
+        interruptUSBComparison()
+        usbDiagnostics = USBLinkDiagnostics()
+        deviceSpeeds.removeAll()
+    }
+
+    func observeUSB(_ usb:USBCPowerSnapshot, at now: Date = Date()) {
+        let timestamp = now.formatted(date: .omitted, time: .standard)
         func log(_ port: USBCPortMeasurement, _ message: String) {
             let text = timestamp + "  " + port.label + " · " + message
             usbLog.insert(USBEvent(port: port.id, label: port.label, text: text), at: 0)
@@ -454,9 +476,32 @@ struct AlertTimer {
             }
             deviceSpeeds[identity] = (port.id, port.activeTransports, speed)
         }
+        // Keep the event log's last-seen cache bounded independently of the diagnostic baselines.
+        if deviceSpeeds.count > 128 {
+            deviceSpeeds = deviceSpeeds.filter { devices[$0.key] != nil }
+        }
+        let rows = usbDiagnostics.update(usb, at: now)
+        if rows != usbComparisons { usbComparisons = rows }
+        guard alerts && usbSpeedAlerts else { return }
+        let observed = Set(rows.map(\.id))
+        usbAlertTimers = usbAlertTimers.filter { usbDiagnostics.continuousIDs.contains($0.key) }
+        for id in usbAlertTimers.keys where !observed.contains(id) {
+            usbAlertTimers[id]?.awaitingConfirmation()
+        }
+        for row in rows {
+            let event = usbAlertTimers[row.id, default: AlertTimer()].update(
+                active: row.slower, at: now, threshold: threshold, cooldown: Double(cooldownMinutes * 60))
+            if event == .warning {
+                notify(row.portLabel + " · " + row.name + " 连接降速 · " + row.rates)
+            }
+            if event == .recovery && recoveryAlerts {
+                notify(row.portLabel + " · " + row.name + " 连接速率已恢复")
+            }
+        }
     }
 
     func enableAlerts(_ enabled:Bool) {
+        usbAlertTimers.removeAll()
         alerts = enabled
         alertText = ""
         progress.removeAll()
@@ -471,7 +516,7 @@ struct AlertTimer {
     private func notify(_ text:String) {
         guard alerts else { return }
         alertText = text
-        guard Bundle.main.bundleIdentifier != nil else { return }
+        guard self === AnalysisStore.shared, Bundle.main.bundleIdentifier != nil else { return }
         let content = UNMutableNotificationContent()
         content.title = "ChipBar"
         content.body = text

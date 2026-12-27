@@ -29,9 +29,10 @@ struct LiveUSBSection: View {
     let snapshot: USBCPowerSnapshot
     let history: USBPowerHistory
     @ObservedObject var transfers: USBTransferModel
+    var comparisons: [USBLinkComparison] = []
 
     var body: some View {
-        USBCPowerSection(snapshot: snapshot, speeds: transfers.rows, history: history)
+        USBCPowerSection(snapshot: snapshot, speeds: transfers.rows, history: history, comparisons: comparisons)
     }
 }
 
@@ -39,6 +40,7 @@ struct USBCPowerSection: View {
     let snapshot: USBCPowerSnapshot
     let speeds: [ConnectionSpeed]
     var history = USBPowerHistory()
+    var comparisons: [USBLinkComparison] = []
     @State private var showsOtherPorts = false
     @State private var showsUnmappedDevices = false
 
@@ -64,7 +66,8 @@ struct USBCPowerSection: View {
             }
             ForEach(links.active) { port in
                 USBCPortRow(port: port, devices: links.devices[port.id] ?? [],
-                            speeds: links.rates[port.id] ?? [], session: history.sessions[port.id])
+                            speeds: links.rates[port.id] ?? [], session: history.sessions[port.id],
+                            drops: comparisons.filter { $0.portID == port.id && $0.slower })
             }
             if let devices = links.devices[nil] {
                 DisclosureGroup(isExpanded: $showsUnmappedDevices) {
@@ -115,6 +118,7 @@ private struct USBCPortRow: View {
     let speeds: [ConnectionSpeed]
 
     let session: USBPowerSession?
+    let drops: [USBLinkComparison]
     @State private var expanded = false
 
     var body: some View {
@@ -157,6 +161,15 @@ private struct USBCPortRow: View {
                             .font(.caption.weight(.medium))
                     }.disclosureGroupStyle(PowerDisclosureStyle())
                 }
+            }
+            ForEach(drops) { row in
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(row.name + ChipBarLocale.choose(" · Slower link", " · 连接降速"),
+                          systemImage: "arrow.down.circle.fill")
+                        .lineLimit(1).truncationMode(.middle).foregroundStyle(.orange)
+                    Text(row.rates).foregroundStyle(.secondary)
+                }.help(ChipBarLocale.choose("Compared with this device on the same port and transport.",
+                                            "与本次运行中同设备、同端口和同模式的稳定读数比较。"))
             }
             ForEach(speeds) { link in ConnectionRateRow(link: link) }
             if let session {

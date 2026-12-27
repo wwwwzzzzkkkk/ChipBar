@@ -455,7 +455,8 @@ struct PowerSupplyDetailView: View {
             .animation(active ? .easeInOut(duration: reduceMotion ? 0.18 : 0.24) : nil,
                        value: topology == nil)
 
-            LiveUSBSection(snapshot: reading.usb, history: sampler.usbHistory, transfers: monitor.usbTransfers)
+            LiveUSBSection(snapshot: reading.usb, history: sampler.usbHistory, transfers: monitor.usbTransfers,
+                           comparisons: AnalysisStore.shared.usbComparisons)
         }
     }
 }

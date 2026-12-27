@@ -13,6 +13,7 @@ struct AnalysisView: View {
   @State var reference: UUID? = nil
   @State private var clearing = false
   @State private var clearingMinutes = false
+  @State private var resettingUSB = false
   @State private var scene = "日常"
   @State private var savedScenes: Set<String> = []
   @State private var batch: [BatchEntry] = []
@@ -527,8 +528,15 @@ struct AnalysisView: View {
   private var usb: some View {
     Group {
       Text("端口与设备").font(.headline)
-      Text("仅在设备身份、物理端口和活动传输模式一致时比较连接速率。低传输量也可能表示设备空闲。")
-        .foregroundStyle(.secondary)
+      USBComparisonPanel(rows: store.usbComparisons, alerts: store.alerts && store.usbSpeedAlerts) {
+        resettingUSB = true
+      }
+      .alert("重置本次运行的 USB 速率基准？", isPresented: $resettingUSB) {
+        Button("取消", role: .cancel) {}
+        Button("重置", role: .destructive) { store.resetUSBComparison() }
+      } message: {
+        Text("清除所有设备的速率基准并重新学习，保留端口事件和功率曲线。")
+      }
       LiveUSBSection(snapshot: flow.reading.usb, history: flow.usbHistory, transfers: monitor.usbTransfers)
         .onAppear { monitor.analysisUSBPage = true }
         .onDisappear { monitor.analysisUSBPage = false }
@@ -562,7 +570,8 @@ struct AnalysisView: View {
           Toggle("持续内存压力", isOn: $store.memoryAlerts)
           Toggle("配对设备离线", isOn: $store.offlineAlerts)
           Toggle("任务进度未更新", isOn: $store.progressAlerts)
-          if store.memoryAlerts || store.offlineAlerts || store.progressAlerts {
+          Toggle("USB 设备持续降速（监控页面可见时）", isOn: $store.usbSpeedAlerts)
+          if store.memoryAlerts || store.offlineAlerts || store.progressAlerts || store.usbSpeedAlerts {
             Stepper("异常持续 \(Int(store.threshold)) 秒后提醒", value: $store.threshold, in: 30...900, step: 30)
             Stepper("同一异常再次提醒间隔 \(store.cooldownMinutes) 分钟",
                     value: $store.cooldownMinutes, in: 1...60)
@@ -649,5 +658,41 @@ struct USBEventList: View {
         }
       }
     }
+  }
+}
+
+struct USBComparisonPanel: View {
+  let rows: [USBLinkComparison]
+  let alerts: Bool
+  let reset: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Label("连接速率诊断", systemImage: "gauge.with.dots.needle.50percent").font(.headline)
+        Spacer()
+        Text(alerts ? "降速提醒已开启" : "降速提醒已关闭").font(.caption).foregroundStyle(.secondary)
+        Button("重置基准", action: reset).controlSize(.small)
+      }
+      if rows.isEmpty {
+        Text("等待同一设备的两次连续读数。缺少唯一标识、端口或活动模式时不做比较。")
+          .foregroundStyle(.secondary)
+      }
+      ForEach(rows) { row in
+        HStack(spacing: 8) {
+          Image(systemName: row.slower ? "arrow.down.circle.fill" : "equal.circle")
+            .foregroundStyle(row.slower ? Color.orange : .secondary)
+          Text(row.portLabel + " · " + row.name).lineLimit(1).truncationMode(.middle).help(row.name)
+          Spacer()
+          Text(row.rates).monospacedDigit().fixedSize()
+        }
+      }
+      if rows.contains(where: \.slower) {
+        Text("连接速率低于历史读数。可检查数据线或扩展坞，并尝试直连同一端口。")
+          .font(.callout).foregroundStyle(.primary)
+      }
+      Text("只比较本次运行中同一设备、同一端口和相同传输模式的连接速率。实际读写量不参与判断。")
+        .font(.caption).foregroundStyle(.secondary)
+    }.analysisCard()
   }
 }
