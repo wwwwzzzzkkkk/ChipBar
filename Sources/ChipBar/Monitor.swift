@@ -65,8 +65,15 @@ enum NetworkSamplingPolicy {
     private(set) var menuDisk: DiskActivitySnapshot?
     private var menuDiskSampler: DiskActivitySampler?
     @Published private(set) var dashboardVisible = false
-    var analysisUSB = false {
-        didSet { if oldValue != analysisUSB { startPowerSampling() } }
+    var analysisUSBPage = false {
+        didSet { if analysisWindowVisible && oldValue != analysisUSBPage { startPowerSampling() } }
+    }
+    var analysisWindowVisible = false {
+        didSet { if analysisUSBPage && oldValue != analysisWindowVisible { startPowerSampling() } }
+    }
+    var analysisUSB: Bool { analysisUSBPage && analysisWindowVisible }
+    var shouldEnumerateUSBDevices: Bool {
+        !paused && !sleeping && (analysisUSB || (dashboardVisible && needsPowerUSBDevices))
     }
     var needsPowerUSBDevices = false {
         didSet {

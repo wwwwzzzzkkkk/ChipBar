@@ -3,6 +3,25 @@ import Testing
 @testable import ChipBar
 
 struct PowerSupplyDetailTests {
+    @MainActor @Test func usbDeviceEnumerationFollowsVisibleConsumers() {
+        let monitor = Monitor(start: false)
+        monitor.analysisUSBPage = true
+        #expect(!monitor.shouldEnumerateUSBDevices)
+        monitor.analysisWindowVisible = true
+        #expect(monitor.shouldEnumerateUSBDevices)
+        monitor.analysisWindowVisible = false
+        #expect(!monitor.shouldEnumerateUSBDevices)
+        monitor.analysisWindowVisible = true
+        #expect(monitor.shouldEnumerateUSBDevices)
+        monitor.analysisUSBPage = false
+        monitor.needsPowerUSBDevices = true
+        #expect(!monitor.shouldEnumerateUSBDevices)
+        monitor.setDashboardVisible(true)
+        #expect(monitor.shouldEnumerateUSBDevices)
+        monitor.setDashboardVisible(false)
+        #expect(!monitor.shouldEnumerateUSBDevices)
+    }
+
     @Test func smcSamplingCadenceIsThreeSecondsAndSeparateFromMacmonInterval() {
         #expect(PowerSamplingCadence.seconds == 3)
         #expect(PowerSamplingCadence.nanoseconds == 3_000_000_000)

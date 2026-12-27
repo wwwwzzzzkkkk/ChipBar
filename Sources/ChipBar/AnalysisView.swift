@@ -509,8 +509,8 @@ struct AnalysisView: View {
       Text("本页与电源侧栏可读取连接速率。端口变化可能来自更换设备，仅对可识别的设备比较重连速率。")
         .foregroundStyle(.secondary)
       USBCPowerSection(snapshot: flow.reading.usb, speeds: [])
-        .onAppear { monitor.analysisUSB = true }
-        .onDisappear { monitor.analysisUSB = false }
+        .onAppear { monitor.analysisUSBPage = true }
+        .onDisappear { monitor.analysisUSBPage = false }
       if store.usbLog.isEmpty { placeholder("cable.connector", "暂无端口变化", "本次运行期间检测到的连接变化会显示在这里。") }
       ForEach(Array(store.usbLog.enumerated()), id: \.offset) { _, event in Text(event) }
     }

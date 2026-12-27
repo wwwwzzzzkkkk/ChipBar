@@ -341,7 +341,7 @@ actor ChipBarPowerSampler {
         let includesDetails = monitor.dashboardVisible || monitor.analysisUSB
         let result: ChipBarPowerReading?
         if includesDetails {
-            result = await sampler.read(includeUSBDevices: monitor.needsPowerUSBDevices || monitor.analysisUSB)
+            result = await sampler.read(includeUSBDevices: monitor.shouldEnumerateUSBDevices)
         } else {
             result = await sampler.readBatteryHistory()
         }

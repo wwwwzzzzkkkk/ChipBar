@@ -156,6 +156,7 @@ struct AnalysisArchive: Codable {
         }
         NSApp.activate(ignoringOtherApps:true)
         window?.makeKeyAndOrderFront(nil)
+        monitor.analysisWindowVisible = window?.occlusionState.contains(.visible) == true
     }
 
     func start(_ name: String) {
@@ -338,8 +339,14 @@ struct AnalysisArchive: Codable {
 
 @MainActor private final class AnalysisWindowDelegate: NSObject, NSWindowDelegate {
     weak var monitor: Monitor?
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        monitor?.analysisWindowVisible = window.occlusionState.contains(.visible)
+    }
+
     func windowWillClose(_ notification: Notification) {
-        monitor?.analysisUSB = false
+        monitor?.analysisWindowVisible = false
+        monitor?.analysisUSBPage = false
         // Release the Charts hierarchy and its subscriptions when hidden.
         (notification.object as? NSWindow)?.contentView = nil
     }
