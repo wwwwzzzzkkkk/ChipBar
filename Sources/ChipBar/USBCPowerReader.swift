@@ -30,6 +30,8 @@ struct USBCDeviceLink: Identifiable, Equatable, Sendable {
     let linkGbps: Double?
     // Local session only. Never persisted or sent to peers.
     var deviceIdentity: String? = nil
+    var hubID: UInt64? = nil
+    var parentHubID: UInt64? = nil
 }
 
 struct USBCPowerSnapshot: Equatable, Sendable {
@@ -328,9 +330,28 @@ enum USBCPowerReader {
             }
             result.append(USBCDeviceLink(id: location, name: name,
                                         portID: physicalPortName(of: service),
-                                        linkGbps: linkGbps, deviceIdentity:identity))
+                                        linkGbps: linkGbps, deviceIdentity: identity,
+                                        hubID: hubID(service), parentHubID: parentHubID(service)))
         }
         return result.sorted { $0.name < $1.name }
+    }
+
+    // Confirm the USB device class instead of matching product names.
+    private static func hubID(_ service: io_registry_entry_t) -> UInt64? {
+        var id: UInt64 = 0
+        guard IOObjectConformsTo(service, "IOUSBHostDevice") != 0,
+              let deviceClass = IORegistryEntryCreateCFProperty(
+                service, "bDeviceClass" as CFString, kCFAllocatorDefault, 0
+              )?.takeRetainedValue() as? NSNumber, deviceClass.intValue == 9,
+              IORegistryEntryGetRegistryEntryID(service, &id) == KERN_SUCCESS else { return nil }
+        return id
+    }
+
+    private static func parentHubID(_ service: io_registry_entry_t) -> UInt64? {
+        var parent: io_registry_entry_t = 0
+        guard IORegistryEntryGetParentEntry(service, "IOUSB", &parent) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(parent) }
+        return hubID(parent)
     }
 
     /// The physical USB-C port is an explicit registry path on UsbIOPort

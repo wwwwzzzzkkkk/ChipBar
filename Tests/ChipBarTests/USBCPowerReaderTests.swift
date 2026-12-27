@@ -61,6 +61,20 @@ struct USBCPowerReaderTests {
         #expect(links.rates[nil]?.map(\.id) == ["en0"])
     }
 
+    @Test func hubLinksRespectDirectParentAndKeepIndependentRates() {
+        let devices: [USBCDeviceLink] = [
+            .init(id: 1, name: "Hub", portID: "a", linkGbps: 5, hubID: 100),
+            .init(id: 2, name: "Hub", portID: "a", linkGbps: 5, hubID: 200, parentHubID: 100),
+            .init(id: 3, name: "Drive", portID: "a", linkGbps: 10, parentHubID: 100),
+            .init(id: 4, name: "Drive", portID: "a", linkGbps: 10, parentHubID: 200),
+            .init(id: 5, name: "Hub", portID: "a", linkGbps: nil, parentHubID: 999)
+        ]
+        let keys = USBDeviceGroup.grouped(devices).map(\.id)
+        #expect(keys.map(\.hub) == [1, 2, nil, nil, nil])
+        #expect(keys.map(\.parent) == [nil, 1, 1, 2, nil])
+        #expect(keys.map(\.gbps) == [5, 5, 10, 10, nil])
+    }
+
     @Test func sameNameWithDifferentLinkRatesRemainsDistinct() {
         let devices = [10.0, 0.48, 10.0].enumerated().map { index, speed in
             USBCDeviceLink(id: index, name: "Hub", portID: "a", linkGbps: speed)

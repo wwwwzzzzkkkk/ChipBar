@@ -141,6 +141,21 @@ struct USBDeviceGroup: Identifiable {
     struct Key: Hashable {
         let name: String
         let gbps: Double?
+        let hub: Int?
+        let parent: Int?
+
+        var role: String {
+            switch (hub, parent) {
+            case let (id?, upstream?):
+                return ChipBarLocale.choose("Hub #\(upstream) ↓ #\(id)", "集线器 #\(upstream) 下游 → #\(id)")
+            case let (id?, nil):
+                return ChipBarLocale.choose("Hub #\(id) uplink", "集线器 #\(id) 上行")
+            case let (nil, id?):
+                return ChipBarLocale.choose("Hub #\(id) downstream", "集线器 #\(id) 下游")
+            default:
+                return ChipBarLocale.choose("Link", "设备连接")
+            }
+        }
     }
     let id: Key
     var count = 1
@@ -148,8 +163,12 @@ struct USBDeviceGroup: Identifiable {
     static func grouped(_ devices: [USBCDeviceLink]) -> [Self] {
         var groups: [Self] = []
         var indices: [Key: Int] = [:]
+        let hubs = Set(devices.compactMap(\.hubID)).sorted()
+        let numbers = Dictionary(uniqueKeysWithValues: hubs.enumerated().map { ($1, $0 + 1) })
         for device in devices {
-            let key = Key(name: device.name, gbps: device.linkGbps)
+            let key = Key(name: device.name, gbps: device.linkGbps,
+                          hub: device.hubID.flatMap { numbers[$0] },
+                          parent: device.parentHubID.flatMap { numbers[$0] })
             if let index = indices[key] {
                 groups[index].count += 1
             } else {
@@ -170,7 +189,7 @@ private struct USBDeviceRows: View {
                 Text(group.id.name).lineLimit(1).truncationMode(.middle).help(group.id.name)
                 if group.count > 1 { Text("×\(group.count)").foregroundStyle(.secondary) }
                 Spacer(minLength: 4)
-                Text(ChipBarLocale.choose("Link", "设备连接")).foregroundStyle(.secondary)
+                Text(group.id.role).foregroundStyle(.secondary).fixedSize()
                 Text(USBCFormat.speed(group.id.gbps)).monospacedDigit()
             }
             .font(.caption2)
