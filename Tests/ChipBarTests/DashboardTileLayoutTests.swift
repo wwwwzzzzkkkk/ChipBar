@@ -124,6 +124,51 @@ struct DashboardTileLayoutTests {
         #expect(arrangement.visible[1] == .ane)
     }
 
+    @MainActor @Test func scenesRestoreMenuAppearanceAndPreserveLegacyPreferences() throws {
+        let suite = "chipbar.scenes.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let keys = ["menuMetric", "menuPixelBackgroundEnabled", "menuPixelOpacity"]
+        let previous = keys.map { UserDefaults.standard.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) { UserDefaults.standard.set(value, forKey: key) }
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let monitor = Monitor(start: false, ssdDefaults: defaults)
+        let layout = DashboardTileLayoutModel(defaults: defaults)
+        monitor.menuMetric = .cpu
+        monitor.menuPixelBackgroundEnabled = false
+        monitor.menuPixelOpacity = 0.25
+        layout.saveScene("日常", monitor: monitor)
+        monitor.menuMetric = .gpu
+        monitor.menuPixelBackgroundEnabled = true
+        monitor.menuPixelOpacity = 0.75
+        layout.move(.fan, before: .powerTrend)
+        layout.setVisible(.storage, false)
+        layout.saveScene("仿真", monitor: monitor)
+        let restored = DashboardTileLayoutModel(defaults: defaults)
+        restored.loadScene("日常", monitor: monitor)
+        #expect(monitor.menuMetric == .cpu)
+        #expect(!monitor.menuPixelBackgroundEnabled)
+        #expect(monitor.menuPixelOpacity == 0.25)
+        #expect(restored.visible.contains(.storage))
+        restored.loadScene("仿真", monitor: monitor)
+        #expect(monitor.menuMetric == .gpu)
+        #expect(monitor.menuPixelBackgroundEnabled)
+        #expect(monitor.menuPixelOpacity == 0.75)
+        #expect(restored.visible.first == .fan)
+        #expect(!restored.visible.contains(.storage))
+        var legacy = try #require(defaults.dictionary(forKey: "scene.日常"))
+        legacy.removeValue(forKey: "metric")
+        legacy.removeValue(forKey: "pixelBackground")
+        legacy["pixelOpacity"] = 2.0
+        defaults.set(legacy, forKey: "scene.移动")
+        restored.loadScene("移动", monitor: monitor)
+        #expect(restored.visible.contains(.storage))
+        #expect(monitor.menuMetric == .gpu)
+        #expect(monitor.menuPixelBackgroundEnabled)
+        #expect(monitor.menuPixelOpacity == 0.75)
+    }
+
     @Test func layoutPersistsAndResetsInDedicatedDefaults() throws {
         let suite = "chipbar.tiles.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

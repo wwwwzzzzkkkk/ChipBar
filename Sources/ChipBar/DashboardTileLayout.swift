@@ -172,6 +172,9 @@ final class DashboardTileLayoutModel: ObservableObject {
         let profile:[String:Any] = ["order":arrangement.order.map(\.rawValue),
                                     "hidden":arrangement.hidden.map(\.rawValue),
                                     "items":monitor.menuItems.map(\.rawValue),
+                                    "metric":monitor.menuMetric.rawValue,
+                                    "pixelBackground":monitor.menuPixelBackgroundEnabled,
+                                    "pixelOpacity":monitor.menuPixelOpacity,
                                     "interval":monitor.interval]
         defaults.set(profile,forKey:"scene."+name)
     }
@@ -183,7 +186,18 @@ final class DashboardTileLayoutModel: ObservableObject {
         arrangement = DashboardTileArrangement(savedOrder:profile["order"] as? [String],
                                                 savedHidden:profile["hidden"] as? [String])
         layoutRevision &+= 1
-        monitor.menuItems = Set(items.compactMap(MenuContent.init(rawValue:)))
+        let selection = Set(items.compactMap(MenuContent.init(rawValue:)))
+        if selection != monitor.menuItems { monitor.menuItems = selection }
+        // Older scenes omit these settings. Keep the current values for missing fields.
+        if let raw = profile["metric"] as? String, let metric = PowerMetric(rawValue: raw) {
+            monitor.menuMetric = metric
+        }
+        if let enabled = profile["pixelBackground"] as? Bool {
+            monitor.menuPixelBackgroundEnabled = enabled
+        }
+        if let opacity = profile["pixelOpacity"] as? Double, (0...1).contains(opacity) {
+            monitor.menuPixelOpacity = opacity
+        }
         if interval != monitor.interval { monitor.interval = interval }
     }
 
