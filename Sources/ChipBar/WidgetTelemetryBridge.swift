@@ -19,17 +19,41 @@ import ChipBarCore
     private var lastCoreAttempt: Date?
     private var cores: [Double] = []
     private let coreSampler = CPUCoreSampler()
-    private var coreSampling = false
+    private var coreTask: Task<Void, Never>?
     // Like CPU cores, disk capacity sampling cannot rely on a dashboard view:
     // the menu-bar app may run for days without that view being opened.
     private let internalStorageSampler = InternalStorageSampler()
     private let diskSampler = DiskActivitySampler()
-    private var storageSampling = false
+    private var storageTask: Task<Void, Never>?
     private var lastStorageAttempt: Date?
-    private var lastStorageSample: Date?
-    private var bootCapacity: InternalStorageCapacity?
+    private var bootCapacity: (value: InternalStorageCapacity, date: Date)?
     private var physicalDisk: DiskActivitySnapshot?
     private var lastPayload: [String: Any]?
+
+    private var interruptedAt: Date?
+    private var interruptedUptime: TimeInterval = 0
+
+    func interrupt() {
+        storageTask?.cancel()
+        coreTask?.cancel()
+        storageTask = nil
+        coreTask = nil
+        lastStorageAttempt = nil
+        lastCoreAttempt = nil
+        lastCoreSample = nil
+        bootCapacity = nil
+        physicalDisk = nil
+        lastPayload = nil
+        lastWrite = nil
+        interruptedAt = Date()
+        interruptedUptime = ProcessInfo.processInfo.systemUptime
+    }
+
+    func recentDisk(_ candidate: DiskActivitySnapshot?, at now: Date) -> DiskActivitySnapshot? {
+        [physicalDisk, candidate].compactMap { $0 }.filter {
+            $0.date >= (interruptedAt ?? .distantPast) && (0...90).contains(now.timeIntervalSince($0.date))
+        }.max { $0.date < $1.date }
+    }
 
     // Persist a fresh payload approximately every 15 seconds while the host
     // runs. The operating system may still postpone displaying the new image.
@@ -40,7 +64,7 @@ import ChipBarCore
         updateStorageReadingsIfNeeded(now: now)
         if let lastWrite, now.timeIntervalSince(lastWrite) < 15 { return }
         var values: [String: Any] = [
-            "timestamp": now.timeIntervalSince1970
+            "timestamp": sample.date.timeIntervalSince1970
         ]
         func write(_ name: String, _ number: Double?) {
             if let number, number.isFinite && number >= 0 { values[name] = number }
@@ -85,7 +109,9 @@ import ChipBarCore
 
         mergeStorageReadings(into: &values)
 
-        if let snapshot = ApplicationActivityModel.shared.snapshot {
+        if let snapshot = ApplicationActivityModel.shared.snapshot,
+           snapshot.sampledAt >= interruptedUptime,
+           ApplicationActivityCachePolicy.isFresh(sampledAt: snapshot.sampledAt, now: ProcessInfo.processInfo.systemUptime) {
             let top = snapshot.rows
                 .filter { ($0.cpuPercent ?? 0) > 0 }
                 .sorted { ($0.cpuPercent ?? 0) > ($1.cpuPercent ?? 0) }
@@ -178,14 +204,8 @@ import ChipBarCore
         // The legacy menu summary exposes only its first external volume.
         // The new AppIntent must offer ALL mounted external volumes, using
         // the already available disk snapshots; no additional sampling.
-        let currentDisk = physicalDisk.flatMap { disk -> DiskActivitySnapshot? in
-            let age = now.timeIntervalSince(disk.date)
-            return age >= 0 && age <= 90 ? disk : nil
-        }
-        let source = ExternalStorageCapacityModel.shared
-        let rows = currentDisk.map(ExternalStorageCapacityModel.displayRows(from:))
-            ?? source.volumes
-        let activity = currentDisk ?? source.activity
+        let activity = recentDisk(ExternalStorageCapacityModel.shared.activity, at: now)
+        let rows = activity.map(ExternalStorageCapacityModel.displayRows(from:)) ?? []
         var seenVolumeNames = Set(volumes.map(\.name))
         for row in rows.prefix(12) {
             let disk = row.volume
@@ -213,7 +233,7 @@ import ChipBarCore
         }
 
         return ChipBarSnapshot(
-            timestamp: now,
+            timestamp: sample.date,
             chipPower: watts,
             avgPower: average,
             peakPower: peak,
@@ -255,28 +275,20 @@ import ChipBarCore
                     "externalTotalGB", "externalReadMB", "externalWriteMB"] {
             values.removeValue(forKey: key)
         }
-        let capacity = bootCapacity ?? InternalStorageModel.shared.capacity
-        if let capacity {
+        if let bootCapacity, (0...90).contains(Date().timeIntervalSince(bootCapacity.date)) {
+            let capacity = bootCapacity.value
             values["storageFreeGB"] = Double(capacity.availableBytes) / 1_000_000_000
             values["storageTotalGB"] = Double(capacity.totalBytes) / 1_000_000_000
         }
-        let fallback = ExternalStorageCapacityModel.shared
-        let freshDisk = physicalDisk.flatMap { snapshot in
-            Date().timeIntervalSince(snapshot.date) < 90 ? snapshot : nil
-        }
-        let disk = freshDisk ?? fallback.activity
-        let external: [ExternalVolumeCapacity]
-        if let freshDisk {
-            external = ExternalStorageCapacityModel.displayRows(from: freshDisk)
-        } else {
-            external = fallback.volumes
-        }
+        guard let freshDisk = recentDisk(ExternalStorageCapacityModel.shared.activity, at: Date()) else { return }
+        let external = ExternalStorageCapacityModel.displayRows(from: freshDisk)
         if let drive = external.first {
             values["externalName"] = String(drive.volume.name.prefix(40))
             values["externalFreeGB"] = Double(drive.volume.available) / 1_000_000_000
             values["externalTotalGB"] = Double(drive.volume.total) / 1_000_000_000
         }
-        if let disk, Date().timeIntervalSince(disk.date) <= 90 {
+        let disk = freshDisk
+        if !disk.rates.isEmpty {
             let internalRates = disk.rates.filter {
                 disk.connected.contains($0.key) && !disk.external.contains($0.key)
             }.map(\.value)
@@ -296,25 +308,24 @@ import ChipBarCore
     private func updateStorageReadingsIfNeeded(now: Date) {
         // Reuse the existing native samplers, on demand. At most one bounded
         // scan each 45 seconds; never add a continuously running disk task.
-        guard !storageSampling,
+        guard storageTask == nil,
               lastStorageAttempt.map({ now.timeIntervalSince($0) >= 45 }) ?? true else { return }
         lastStorageAttempt = now
-        storageSampling = true
-        Task { [weak self] in
-            guard let self else { return }
+        storageTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self.storageTask = nil } }
             let capacity = await self.internalStorageSampler.read()
+            guard !Task.isCancelled else { return }
             // Two physical counter samples are needed to compute true MB/s.
             _ = await self.diskSampler.sampleAll(includeVolumes: true)
             do { try await Task.sleep(for: .milliseconds(1_000)) }
-            catch { self.storageSampling = false; return }
+            catch { return }
             let snapshot = await self.diskSampler.sampleAll(includeVolumes: true)
-            self.bootCapacity = capacity
+            guard !Task.isCancelled else { return }
+            self.bootCapacity = capacity.map { ($0, snapshot.date) }
             self.physicalDisk = snapshot
-            self.lastStorageSample = Date()
-            self.storageSampling = false
             if var payload = self.lastPayload {
                 self.mergeStorageReadings(into: &payload)
-                payload["timestamp"] = Date().timeIntervalSince1970
                 self.writePayload(payload, now: Date())
             }
         }
@@ -323,31 +334,26 @@ import ChipBarCore
     private func updateCoreReadingsIfNeeded(now: Date) {
         // Throttle attempts as well as successful reads; on an unsupported
         // host a failed Mach call must not cause retries every macmon tick.
-        guard !coreSampling,
+        guard coreTask == nil,
               lastCoreAttempt.map({ now.timeIntervalSince($0) >= 20 }) ?? true else { return }
         lastCoreAttempt = now
-        coreSampling = true
-        Task { [weak self] in
-            guard let self else { return }
+        coreTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self.coreTask = nil } }
             // host_processor_info exposes cumulative ticks: discard the
             // baseline, then calculate utilization across a real interval.
             _ = await self.coreSampler.read()
             do { try await Task.sleep(for: .milliseconds(650)) }
-            catch { self.coreSampling = false; return }
+            catch { return }
             guard let percentages = await self.coreSampler.read(),
-                  !percentages.isEmpty else {
-                self.coreSampling = false
-                return
-            }
+                  !Task.isCancelled, !percentages.isEmpty else { return }
             let at = Date()
             self.cores = percentages
             self.lastCoreSample = at
-            self.coreSampling = false
             // First successful CPU-core sample should reach disk immediately,
             // not require the user to open the home dashboard.
             if var payload = self.lastPayload {
                 self.mergeCoreReadings(into: &payload)
-                payload["timestamp"] = at.timeIntervalSince1970
                 self.writePayload(payload, now: at)
             }
         }

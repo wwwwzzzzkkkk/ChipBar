@@ -6,6 +6,22 @@ import ChipBarCore
 struct DiskMenuTests {
     let now = Date(timeIntervalSince1970: 1_000)
 
+    @MainActor @Test func widgetRejectsStaleFutureAndPreSleepDisks() {
+        let bridge = WidgetTelemetryBridge()
+        let current = Date()
+        var disk = DiskActivitySnapshot(date: current.addingTimeInterval(-90))
+        #expect(bridge.recentDisk(disk, at: current) != nil)
+        disk.date = current.addingTimeInterval(-90.01)
+        #expect(bridge.recentDisk(disk, at: current) == nil)
+        disk.date = current.addingTimeInterval(1)
+        #expect(bridge.recentDisk(disk, at: current) == nil)
+        disk.date = current.addingTimeInterval(-1)
+        bridge.interrupt()
+        #expect(bridge.recentDisk(disk, at: current) == nil)
+        disk.date = Date()
+        #expect(bridge.recentDisk(disk, at: disk.date) != nil)
+    }
+
     func snapshot() -> DiskActivitySnapshot {
         var accumulator = DiskRateAccumulator()
         _ = accumulator.update([

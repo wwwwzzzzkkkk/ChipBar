@@ -353,7 +353,10 @@ enum NetworkSamplingPolicy {
             ChipBarPowerFlowModel.shared.resetHistoryContinuity()
             applicationHistoryTask?.cancel()
             applicationHistoryTask = nil
-            if startsAutomatically { ApplicationActivityModel.shared.resetHistoryContinuity() }
+            if startsAutomatically {
+                ApplicationActivityModel.shared.resetHistoryContinuity()
+                WidgetTelemetryBridge.shared.interrupt()
+            }
         }
         if forQuit {
             ssd.shutdown(); network.setPaused(true); menuDiskSampler = nil; menuDisk = nil
