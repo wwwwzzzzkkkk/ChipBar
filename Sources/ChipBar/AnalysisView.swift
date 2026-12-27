@@ -8,6 +8,7 @@ struct AnalysisView: View {
   @ObservedObject var store: AnalysisStore
   @ObservedObject private var flow = ChipBarPowerFlowModel.shared
   @State private var name = ""
+  @State private var includeAppName = false
   @State private var selected: UUID?
   @State var reference: UUID? = nil
   @State private var clearing = false
@@ -145,13 +146,21 @@ struct AnalysisView: View {
           Label("新建任务", systemImage: "plus.circle").font(.headline)
           HStack {
             TextField("任务名称，例如 OpenFAST · 8 并行", text: $name).textFieldStyle(.roundedBorder)
-            Toggle("保留分钟明细", isOn: $store.detailed)
             Button("开始记录") {
-              store.start(name)
+              store.start(name, includeAppName: includeAppName)
+              includeAppName = false
               name = ""
             }
             .buttonStyle(.borderedProminent).disabled(
               !monitor.connected || monitor.paused || monitor.sleeping)
+          }
+          HStack {
+            Toggle("保留分钟明细", isOn: $store.detailed)
+            Toggle("仅本次保存 CPU 峰值最高的应用名", isOn: $includeAppName)
+          }
+          if includeAppName {
+            Text("仅在本地记录中保存一个应用名及其 CPU 占用峰值，CSV 不包含应用名。")
+              .font(.caption).foregroundStyle(.secondary)
           }
         }.analysisCard()
         if !monitor.connected { Text("等待实时数据，请确认 macmon 已连接并恢复采样。") }
@@ -252,6 +261,10 @@ struct AnalysisView: View {
       Divider()
       tiles(
         metrics, readings(item).enumerated().map { val($0.element, units[$0.offset]) }, columns: 3)
+      if let peak = item.appPeak {
+        Text("单个应用 CPU 峰值 · " + peak.name + String(format: "  %.1f%%（100%% 为一个逻辑核心）", peak.percent))
+          .font(.caption).lineLimit(2)
+      }
       if !item.marks.isEmpty {
         Text(
           "标记  "

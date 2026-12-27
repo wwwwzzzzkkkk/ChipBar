@@ -26,6 +26,11 @@ struct WorkRecord: Codable, Identifiable {
     var peak: Double?
     var temperature: Double?
     var memory: Double?
+    struct AppPeak: Codable {
+        let name: String
+        let percent: Double
+    }
+    var appPeak: AppPeak?
     var marks: [Date] = []
     var minutes: [PowerMinute] = []
     var duration: Double { max(0, end.timeIntervalSince(start)) }
@@ -188,9 +193,14 @@ struct AnalysisArchive: Codable {
         monitor.analysisWindowVisible = window?.occlusionState.contains(.visible) == true
     }
 
-    func start(_ name: String) {
+    private var appRecordingStart: TimeInterval?
+    private var needsAppBaseline = true
+
+    func start(_ name: String, includeAppName: Bool = false) {
         guard active == nil, readable else { return }
         previous = nil
+        appRecordingStart = includeAppName ? ProcessInfo.processInfo.systemUptime : nil
+        needsAppBaseline = true
         active = WorkRecord(name:name.isEmpty ? Date().formatted() : String(name.prefix(80)))
     }
     func mark() { active?.marks.append(Date()) }
@@ -199,11 +209,13 @@ struct AnalysisArchive: Codable {
         record.end = max(record.end,date)
         archive.records.insert(record, at:0)
         active = nil
+        appRecordingStart = nil
         previous = nil
         save()
         notify("记录结束 · " + record.name)
     }
     func interrupt(quit: Bool) {
+        needsAppBaseline = true
         previous = nil
         warningSince = nil
         progress.removeAll()
@@ -271,6 +283,18 @@ struct AnalysisArchive: Codable {
         ended = false
     }
     func observeApps(_ snapshot: ActivitySnapshot) {
+        if let start = appRecordingStart, snapshot.sampledAt >= start {
+            // The first counter delta can include time before recording or a pause.
+            if !needsAppBaseline {
+                var best = active?.appPeak
+                for row in snapshot.rows where row.appPath != nil {
+                    guard let cpu = row.cpuPercent, cpu.isFinite, cpu > (best?.percent ?? 0) else { continue }
+                    best = WorkRecord.AppPeak(name: String(row.name.prefix(100)), percent: cpu)
+                }
+                if let best, best.percent > (active?.appPeak?.percent ?? 0) { active?.appPeak = best }
+            }
+            needsAppBaseline = false
+        }
         guard let tracking, !ended else { return }
         guard let row = snapshot.rows.first(where: { $0.id == tracking.id }),
               row.oldestPID == tracking.oldestPID, row.oldestBirth == tracking.oldestBirth else {

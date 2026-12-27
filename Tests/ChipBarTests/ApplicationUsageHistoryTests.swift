@@ -140,6 +140,38 @@ struct ApplicationUsageHistoryTests {
         #expect(store.trail.count == 1)
     }
 
+    @MainActor @Test func taskApplicationNameIsPrivateAndOptInPerRecording() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let store = AnalysisStore(file: path)
+        var counters = ActivityAccumulator()
+        var rows = counters.update(processes: processes(cpu: [0, 0]), clients: [], time: 10)
+        let now = ProcessInfo.processInfo.systemUptime + 1
+        func frame(_ seconds: Double, _ percent: Double) -> ActivitySnapshot {
+            rows[0].cpuPercent = percent
+            rows[1].cpuPercent = 20
+            return snapshot(rows, at: now + seconds)
+        }
+        store.start("named", includeAppName: true)
+        store.observeApps(frame(0, 500))
+        #expect(store.active?.appPeak == nil)
+        store.observeApps(frame(5, 150))
+        store.interrupt(quit: false)
+        store.observeApps(frame(10, 700))
+        store.observeApps(frame(15, 80))
+        store.finish()
+        store.start("default")
+        store.observeApps(frame(20, 200))
+        store.observeApps(frame(25, 300))
+        store.interrupt(quit: true)
+        let records = AnalysisStore(file: path).archive.records
+        try #require(records.count == 2)
+        #expect(records[0].appPeak == nil)
+        #expect(records[1].appPeak?.name == rows[0].name)
+        #expect(records[1].appPeak?.percent == 150)
+        #expect(!records[1].csv().contains(rows[0].name))
+    }
+
     private func processes(cpu: [Double]) -> [ActivityProcess] {
         cpu.enumerated().map { offset, seconds in
             let index = offset + 1
