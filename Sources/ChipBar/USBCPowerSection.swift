@@ -29,10 +29,13 @@ struct LiveUSBSection: View {
     let snapshot: USBCPowerSnapshot
     let history: USBPowerHistory
     @ObservedObject var transfers: USBTransferModel
+    @ObservedObject private var calibration = USBPortCalibration.shared
     var comparisons: [USBLinkComparison] = []
 
     var body: some View {
-        USBCPowerSection(snapshot: snapshot, speeds: transfers.rows, history: history, comparisons: comparisons)
+        let layout = USBPortLayout(model: calibration.model, ports: snapshot.ports, manual: calibration.manual)
+        USBCPowerSection(snapshot: snapshot, speeds: transfers.rows, history: history,
+                         comparisons: comparisons, positions: layout.positions)
     }
 }
 
@@ -41,6 +44,7 @@ struct USBCPowerSection: View {
     let speeds: [ConnectionSpeed]
     var history = USBPowerHistory()
     var comparisons: [USBLinkComparison] = []
+    var positions: [String: USBPortPosition] = [:]
     @State private var showsOtherPorts = false
     @State private var showsUnmappedDevices = false
 
@@ -67,7 +71,8 @@ struct USBCPowerSection: View {
             ForEach(links.active) { port in
                 USBCPortRow(port: port, devices: links.devices[port.id] ?? [],
                             speeds: links.rates[port.id] ?? [], session: history.sessions[port.id],
-                            drops: comparisons.filter { $0.portID == port.id && $0.slower })
+                            drops: comparisons.filter { $0.portID == port.id && $0.slower },
+                            position: positions[port.id])
             }
             if let devices = links.devices[nil] {
                 DisclosureGroup(isExpanded: $showsUnmappedDevices) {
@@ -83,6 +88,7 @@ struct USBCPowerSection: View {
                     ForEach(links.idle) { port in
                         HStack {
                             Text(port.label)
+                            if let slot = positions[port.id] { Text(slot.label) }
                             Text(port.protocolName).foregroundStyle(.secondary)
                             Spacer()
                             Text(USBCFormat.speed(port.maximumGbps))
@@ -119,13 +125,16 @@ private struct USBCPortRow: View {
 
     let session: USBPowerSession?
     let drops: [USBLinkComparison]
+    let position: USBPortPosition?
     @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Text(port.label).fontWeight(.semibold)
+                if let position { Text(position.label).foregroundStyle(.secondary) }
                 Text(port.protocolName).foregroundStyle(.secondary).lineLimit(1)
+                    .minimumScaleFactor(0.8).help(port.protocolName)
                 Spacer(minLength: 2)
                 Text(port.watts == nil ? ChipBarLocale.choose("Power N/A", "功率未读取") : USBCFormat.power(port.watts))
                     .font(.system(size: 15, weight: .semibold, design: .rounded))

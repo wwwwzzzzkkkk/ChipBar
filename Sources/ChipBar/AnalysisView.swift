@@ -527,7 +527,7 @@ struct AnalysisView: View {
   }
   private var usb: some View {
     Group {
-      Text("端口与设备").font(.headline)
+      USBPortMap(snapshot: flow.reading.usb, calibration: .shared)
       USBComparisonPanel(rows: store.usbComparisons, alerts: store.alerts && store.usbSpeedAlerts) {
         resettingUSB = true
       }

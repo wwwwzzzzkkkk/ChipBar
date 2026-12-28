@@ -18,6 +18,7 @@ struct USBCPortMeasurement: Identifiable, Equatable, Sendable {
     let watts: Double?
 
     var activeTransports: Set<String> = []
+    var reportedPosition: USBPortPosition? = nil
 
     var isSourcing: Bool { (watts ?? 0) > 0.05 }
 }
@@ -146,7 +147,8 @@ enum USBCPowerReader {
             // name with its *location in plane*. N is not part of the name.
             let number = registryPortNumber(service)
                 ?? (props["PortNumber"] as? NSNumber)?.intValue
-            let identity = normalisedUUID(controllerUUID(of: service))
+            let controller = controllerInfo(of: service, includePosition: includeDevices)
+            let identity = normalisedUUID(controller.uuid)
             guard let key = portIdentifier(number: number, controllerUUID: identity),
                   seen.insert(key).inserted else { continue }
             let channel: Channel? = {
@@ -192,7 +194,8 @@ enum USBCPowerReader {
                 voltage: channel?.watts == nil ? nil : channel?.volts,
                 current: channel?.watts == nil ? nil : channel?.amps,
                 watts: channel?.watts,
-                activeTransports: Set(props["TransportsActive"] as? [String] ?? []).subtracting(["CC"])
+                activeTransports: Set(props["TransportsActive"] as? [String] ?? []).subtracting(["CC"]),
+                reportedPosition: controller.position
             ))
         }
         ports.sort {
@@ -248,29 +251,41 @@ enum USBCPowerReader {
 
     /// The UUID normally belongs to the HPM parent, but some models add
     /// intermediate nodes. Read it only from an actual HPM controller ancestor.
-    private static func controllerUUID(of service: io_registry_entry_t) -> String? {
+    private static func controllerInfo(of service: io_registry_entry_t, includePosition: Bool)
+        -> (uuid: String?, position: USBPortPosition?) {
         var current = service
         IOObjectRetain(current)
         defer { IOObjectRelease(current) }
+        var uuid: String?
+        var foundController = false
         for _ in 0..<12 {
-            var buffer = [CChar](repeating: 0, count: 128)
-            if IOObjectGetClass(current, &buffer) == KERN_SUCCESS {
-                let length = buffer.firstIndex(of: 0) ?? buffer.count
-                let className = String(decoding: buffer[..<length].map {
-                    UInt8(bitPattern: $0)
-                }, as: UTF8.self)
-                if className == "AppleHPMDevice" ||
-                    className.hasPrefix("AppleHPMDeviceHAL") {
-                    return properties(current)?["UUID"] as? String
+            if !foundController {
+                var buffer = [CChar](repeating: 0, count: 128)
+                if IOObjectGetClass(current, &buffer) == KERN_SUCCESS {
+                    let className = String(decoding: buffer.prefix { $0 != 0 }.map {
+                        UInt8(bitPattern: $0)
+                    }, as: UTF8.self)
+                    if className == "AppleHPMDevice" || className.hasPrefix("AppleHPMDeviceHAL") {
+                        uuid = properties(current)?["UUID"] as? String
+                        foundController = true
+                        if !includePosition { break }
+                    }
                 }
+            }
+            // Only a physical HPM ancestor of this exact socket can identify its location.
+            if includePosition, let name = registryEntryName(current), name.hasPrefix("hpm"),
+               !name.dropFirst(3).isEmpty, name.dropFirst(3).allSatisfy(\.isNumber) {
+                let raw = IORegistryEntryCreateCFProperty(current, "port-location" as CFString,
+                                                           kCFAllocatorDefault, 0)?.takeRetainedValue()
+                return (uuid, USBPortPosition.decode(raw))
             }
             var parent: io_registry_entry_t = 0
             guard IORegistryEntryGetParentEntry(current, kIOServicePlane, &parent)
-                    == KERN_SUCCESS else { return nil }
+                    == KERN_SUCCESS else { break }
             IOObjectRelease(current)
             current = parent
         }
-        return nil
+        return (uuid, nil)
     }
 
     static func normalisedUUID(_ raw: String?) -> String? {
