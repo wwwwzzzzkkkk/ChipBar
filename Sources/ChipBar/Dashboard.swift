@@ -115,6 +115,8 @@ struct Dashboard: View {
     @ObservedObject var monitor: Monitor
     @StateObject private var state: DashboardState
     @StateObject private var updater = ChipBarUpdater.shared
+    @FocusState private var focusedResource: ApplicationResource?
+    @State private var hoveredResource: ApplicationResource?
     @ObservedObject private var tileLayout = DashboardTileLayoutModel.shared
     @StateObject private var powerReading = ChipBarPowerFlowModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -267,7 +269,7 @@ struct Dashboard: View {
                                 }
                         )
                         .accessibilityHint("长按约半秒进入排列模式，然后按住直接移动；松手弹性落位")
-                        .chipBarTileSpan(tile.columns)
+                        .chipBarTileSpan(tile.span(readable: tileLayout.readable))
                 }
             }
             .coordinateSpace(name: "chipbar.tileMosaic")
@@ -350,6 +352,13 @@ struct Dashboard: View {
     private var settingsScreen: some View {
         VStack(alignment: .leading, spacing: 8) {
             settingsNavigation
+            Toggle(isOn: Binding(get: { tileLayout.readable }, set: { tileLayout.setReadable($0) })) {
+                Label(ChipBarLocale.choose("Readable home", "易读首页"), systemImage: "textformat.size")
+                Text(ChipBarLocale.choose("Larger numbers · separate tile order", "两列大字，独立保存排列"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }.toggleStyle(.switch).frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 13))
+                .disabled(tileLayout.editing)
             MacHardwareInformationSection(chip: monitor.sample?.chip ?? monitor.hardware)
             settingsPanel
         }
@@ -527,15 +536,73 @@ struct Dashboard: View {
             guard !tileLayout.editing, tileLayout.settling == nil else { return }
             state.toggleApplications(metric)
         } label: {
-            content()
+            ZStack(alignment: .topTrailing) {
+                if tileLayout.readable { readingCard(metric) } else { content() }
+                if !tileLayout.editing {
+                    Image(systemName: selected ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(selected || hoveredResource == metric ? Color.accentColor : Color.primary.opacity(0.8))
+                        .padding(.trailing, 12).padding(.top, tileLayout.readable ? 14 : 9)
+                        .accessibilityHidden(true)
+                }
+            }
                 .contentShape(shape)
                 .overlay {
-                    if selected { shape.strokeBorder(Color.accentColor.opacity(0.8), lineWidth: 1.5) }
+                    if selected || hoveredResource == metric || focusedResource == metric {
+                        shape.strokeBorder(Color.accentColor.opacity(selected ? 0.95 : 0.65), lineWidth: 1.5)
+                    }
                 }
+                .glassTile(radius: 26)
         }
         .buttonStyle(ChipBarPressStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .focused($focusedResource, equals: metric)
+        .onHover { inside in
+            if inside { hoveredResource = metric }
+            else if hoveredResource == metric { hoveredResource = nil }
+        }
+        .onChange(of: selected) { isSelected in
+            if !isSelected && state.sidePanel == nil { focusedResource = metric }
+        }
         .help(metric.title)
+    }
+
+    private func readingCard(_ metric: ApplicationResource) -> some View {
+        let sample = monitor.connected && !monitor.paused && !monitor.sleeping ? monitor.sample : nil
+        let title: String, value: String, note: String
+        let paused = monitor.paused || monitor.sleeping
+        let missing = paused ? ChipBarLocale.choose("Paused", "已暂停") :
+            (sample == nil ? ChipBarLocale.choose("Waiting for sample", "等待采样") :
+                ChipBarLocale.choose("Unavailable", "系统未提供"))
+        switch metric {
+        case .cpu, .gpu:
+            let cpu = metric == .cpu
+            title = cpu ? "CPU" : "GPU"
+            let usage = cpu ? sample?.cpuUtilization : sample?.gpuUtilization
+            value = usage.map { String(format: "%.0f%%", $0) } ?? "—"
+            let power = cpu ? sample?.cpu : sample?.gpu
+            let temp = cpu ? sample?.cpuTemperature : sample?.gpuTemperature
+            let parts = [power.map { wattage($0) }, temp.map { String(format: "%.0f °C", $0) }].compactMap { $0 }
+            note = parts.isEmpty ? missing : parts.joined(separator: " · ")
+        case .memory:
+            title = ChipBarLocale.choose("Memory", "内存")
+            value = sample?.memory == nil ? "—" : memoryUsedSummary
+            note = sample?.memory == nil ? missing : memoryTotalSummary + " · " + monitor.memoryPressure.title
+        case .ane:
+            title = "ANE"
+            value = sample?.ane.map { wattage($0) } ?? "—"
+            note = sample?.ane == nil ? missing : ChipBarLocale.choose("Rank by ANE memory", "按记账内存排行")
+        }
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.system(size: 13, weight: .semibold))
+            Text(value).font(.system(size: state.compactHome ? 21 : 24, weight: .semibold, design: .rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
+            Text(note).font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.primary.opacity(0.86))
+                .lineLimit(1).minimumScaleFactor(0.88).help(note)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 13).frame(height: state.compactHome ? 84 : 94)
+        .accessibilityElement(children: .combine)
     }
 
     private func wattage(_ power: Double?) -> String {

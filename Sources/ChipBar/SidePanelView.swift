@@ -324,6 +324,9 @@ struct DashboardSidePanelView: View {
                     Image(systemName: "square.stack.3d.up")
                         .foregroundStyle(Color(red: 0.22, green: 0.65, blue: 0.79))
                     Text(state.applicationMetric.title).font(.headline)
+                    if state.applicationMetric == .cpu {
+                        Text(ChipBarLocale.choose("100% = 1 core", "100% 为单核")).font(.callout).foregroundStyle(.secondary)
+                    }
                     Spacer(minLength: 0)
                     Button(action: close) {
                         Image(systemName: "xmark")

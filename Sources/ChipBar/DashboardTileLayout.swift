@@ -39,6 +39,14 @@ enum DashboardTile: String, CaseIterable, Identifiable {
 
     /// Six equal layout tracks preserve v3.2.x tile proportions. Reordering
     /// changes where tiles flow but does not squash ring gauges or charts.
+    func span(readable: Bool) -> Int {
+        guard readable else { return columns }
+        switch self {
+        case .cpu, .gpu, .memory, .ane: return 3
+        default: return 6
+        }
+    }
+
     var columns: Int {
         switch self {
         case .powerTrend, .cpuCores, .storage, .powerSupply, .cluster: return 6
@@ -137,6 +145,24 @@ final class DashboardTileLayoutModel: ObservableObject {
             if dragging == nil { persist() }
         }
     }
+    static let readableKey = "chipbar.dashboard.readable"
+    static let readingOrder = ["powerTrend", "cpu", "gpu", "memory", "ane",
+                               "powerSupply", "fan", "storage", "cpuCores", "cluster"]
+    @Published private(set) var readable: Bool
+
+    func setReadable(_ value: Bool) {
+        guard value != readable, !editing, dragging == nil else { return }
+        let suffix = value ? ".readable" : ""
+        let order = defaults.stringArray(forKey: Self.orderKey + suffix)
+        let hidden = defaults.stringArray(forKey: Self.hiddenKey + suffix)
+        readable = value
+        defaults.set(value, forKey: Self.readableKey)
+        arrangement = DashboardTileArrangement(savedOrder: order ?? (value ? Self.readingOrder : nil),
+            savedHidden: hidden ?? (value ? defaults.stringArray(forKey: Self.hiddenKey) : nil))
+        tileFrames = [:]
+        layoutRevision &+= 1
+    }
+
     @Published var editing = false
     // Only structural boundaries trigger AppKit height measurement; animated
     // reorders between those boundaries stay entirely inside SwiftUI Layout.
@@ -161,15 +187,18 @@ final class DashboardTileLayoutModel: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        let enabled = defaults.bool(forKey: Self.readableKey)
+        readable = enabled
+        let suffix = enabled ? ".readable" : ""
         arrangement = DashboardTileArrangement(
-            savedOrder: defaults.stringArray(forKey: Self.orderKey),
-            savedHidden: defaults.stringArray(forKey: Self.hiddenKey))
+            savedOrder: defaults.stringArray(forKey: Self.orderKey + suffix) ?? (enabled ? Self.readingOrder : nil),
+            savedHidden: defaults.stringArray(forKey: Self.hiddenKey + suffix))
     }
 
     var visible: [DashboardTile] { arrangement.visible }
 
     @MainActor func saveScene(_ name:String, monitor:Monitor) {
-        let profile:[String:Any] = ["order":arrangement.order.map(\.rawValue),
+        let profile:[String:Any] = ["readable":readable, "order":arrangement.order.map(\.rawValue),
                                     "hidden":arrangement.hidden.map(\.rawValue),
                                     "items":monitor.menuItems.map(\.rawValue),
                                     "metric":monitor.menuMetric.rawValue,
@@ -183,6 +212,7 @@ final class DashboardTileLayoutModel: ObservableObject {
         guard let profile = defaults.dictionary(forKey:"scene."+name),
               let items = profile["items"] as? [String], let interval = profile["interval"] as? Int,
               [1000,2000,5000,10000].contains(interval), !editing else { return }
+        setReadable(profile["readable"] as? Bool ?? false)
         arrangement = DashboardTileArrangement(savedOrder:profile["order"] as? [String],
                                                 savedHidden:profile["hidden"] as? [String])
         layoutRevision &+= 1
@@ -420,7 +450,7 @@ final class DashboardTileLayoutModel: ObservableObject {
     }
 
     func reset() {
-        arrangement = DashboardTileArrangement()
+        arrangement = DashboardTileArrangement(savedOrder: readable ? Self.readingOrder : nil)
         editing = false
         dragging = nil
         highlighted = nil
@@ -434,8 +464,9 @@ final class DashboardTileLayoutModel: ObservableObject {
     }
 
     private func persist() {
-        defaults.set(arrangement.order.map(\.rawValue), forKey: Self.orderKey)
-        defaults.set(arrangement.hidden.map(\.rawValue).sorted(), forKey: Self.hiddenKey)
+        let suffix = readable ? ".readable" : ""
+        defaults.set(arrangement.order.map(\.rawValue), forKey: Self.orderKey + suffix)
+        defaults.set(arrangement.hidden.map(\.rawValue).sorted(), forKey: Self.hiddenKey + suffix)
     }
 }
 

@@ -3,6 +3,30 @@ import Testing
 @testable import ChipBar
 
 struct DashboardTileLayoutTests {
+    @Test func readableLayoutPreservesClassicPreferences() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["gpu", "cpu"], forKey: DashboardTileLayoutModel.orderKey)
+        defaults.set(["cluster"], forKey: DashboardTileLayoutModel.hiddenKey)
+        let model = DashboardTileLayoutModel(defaults: defaults)
+        let classic = model.arrangement
+        #expect(!model.readable)
+        model.setReadable(true)
+        #expect(Array(model.visible.prefix(5)) == [.powerTrend, .cpu, .gpu, .memory, .ane])
+        #expect(!model.visible.contains(.cluster))
+        for tile in [DashboardTile.cpu, .gpu, .memory, .ane] {
+            #expect(tile.span(readable: true) == 3)
+        }
+        model.setVisible(.storage, false)
+        let restored = DashboardTileLayoutModel(defaults: defaults)
+        #expect(restored.readable && !restored.visible.contains(.storage))
+        restored.setReadable(false)
+        #expect(restored.arrangement == classic)
+        restored.setReadable(true)
+        #expect(restored.arrangement == model.arrangement)
+    }
+
     @Test func defaultLayoutUsesFullWidthForCluster() {
         let arrangement = DashboardTileArrangement()
         #expect(arrangement.visible == DashboardTile.allCases)

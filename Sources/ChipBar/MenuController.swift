@@ -485,6 +485,11 @@ enum StatusPanelMotion {
             }
             guard let self, self.panel.isVisible else { return event }
             if event.type == .keyDown, event.keyCode == 53, !self.menuTracking {
+                guard event.window === self.panel || self.sidePanelController?.owns(event.window) == true else { return event }
+                if self.dashboardState.sidePanel == .applications {
+                    self.dashboardState.sidePanel = nil
+                    return nil
+                }
                 self.hidePanel(animated: false)
                 return nil
             }

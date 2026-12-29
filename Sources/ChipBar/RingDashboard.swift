@@ -72,7 +72,6 @@ struct DashboardRunway: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, compact ? 7 : 10)
         .padding(.horizontal, 5)
-        .glassTile(radius: 26)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title)，\(percentage.map { String(format: "%.0f%%", $0) } ?? "占用不可用")，\(subtitle)，\(detail)" +
                             (pressureStatus.map { "，内存压力\($0)" } ?? ""))
@@ -116,10 +115,10 @@ struct DashboardANEStrip: View {
             }
             .monospacedDigit()
         }
+        .padding(.trailing, 15)
         .padding(.horizontal, 11)
         .frame(maxWidth: .infinity)
         .frame(height: compact ? 35 : 43)
-        .glassTile(radius: 26)
         .accessibilityElement(children: .combine)
     }
 }

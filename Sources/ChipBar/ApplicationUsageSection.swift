@@ -47,6 +47,7 @@ struct ApplicationUsageSection: View {
     @StateObject private var activity = ApplicationActivityModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appAction: AppAction?
+    @State private var heldSnapshot: ActivitySnapshot?
 
     private enum AppAction {
         case options(ExitMenu)
@@ -69,9 +70,9 @@ struct ApplicationUsageSection: View {
                     .transition(reduceMotion ? .opacity : .offset(y: -4).combined(with: .opacity))
             }
         }
-        .onChange(of: state.applicationMetric) { _ in dismissActions() }
+        .onChange(of: state.applicationMetric) { _ in heldSnapshot = nil; dismissActions() }
         .onChange(of: monitor.paused || monitor.sleeping) { suspended in
-            if suspended { dismissActions() }
+            if suspended { heldSnapshot = nil; dismissActions() }
         }
         .task(id: "\(monitor.paused)-\(monitor.sleeping)-\(monitor.interval)-\(state.applicationMetric == .gpu)") {
             guard !monitor.paused, !monitor.sleeping else { return }
@@ -98,17 +99,23 @@ struct ApplicationUsageSection: View {
             }
             .frame(height: CGFloat(ApplicationResource.rowLimit * 28), alignment: .topLeading)
             .clipped()
+            .onHover { inside in
+                guard inside, !monitor.paused, !monitor.sleeping, let current = activity.snapshot,
+                      state.applicationMetric != .gpu || current.gpuSampled,
+                      !state.applicationMetric.topRows(current.rows).isEmpty else { heldSnapshot = nil; return }
+                heldSnapshot = current
+            }
             .animation(ChipBarMotion.optional(SidePanelNavigationMotion.animation(opening: true),
                                               reduceMotion: reduceMotion), value: state.applicationMetric)
             .help(explanation)
             .accessibilityHint(explanation)
-            if !monitor.paused, !monitor.sleeping, let snapshot = activeMenu?.snapshot ?? activity.snapshot,
+            if !monitor.paused, !monitor.sleeping, let snapshot = activeMenu?.snapshot ?? heldSnapshot ?? activity.snapshot,
                state.applicationMetric != .gpu || snapshot.gpuSampled {
                 let date = Date().addingTimeInterval(snapshot.sampledAt - ProcessInfo.processInfo.systemUptime)
-                let caption = activeMenu == nil ? ChipBarLocale.choose("Updated", "更新于")
-                    : ChipBarLocale.choose("Selected sample", "选中时的读数")
+                let caption = activeMenu == nil && heldSnapshot == nil ? ChipBarLocale.choose("Updated", "更新于")
+                    : ChipBarLocale.choose("Snapshot held", "排行已固定")
                 Text(caption + " " + date.formatted(.dateTime.hour().minute().second()))
-                    .font(.caption2)
+                    .font(.callout)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -121,7 +128,7 @@ struct ApplicationUsageSection: View {
     @ViewBuilder private func ranking(for metric: ApplicationResource) -> some View {
         if monitor.paused || monitor.sleeping {
             message("应用占用采样已暂停", symbol: "pause.circle")
-        } else if let snapshot = activeMenu?.snapshot ?? activity.snapshot, metric != .gpu || snapshot.gpuSampled {
+        } else if let snapshot = activeMenu?.snapshot ?? heldSnapshot ?? activity.snapshot, metric != .gpu || snapshot.gpuSampled {
             let rows = metric.topRows(snapshot.rows)
             if !rows.isEmpty {
                 VStack(spacing: 0) {
@@ -138,7 +145,7 @@ struct ApplicationUsageSection: View {
                             } label: {
                                 Text(row.name).lineLimit(1).truncationMode(.middle)
                             }.buttonStyle(.plain)
-                                .help("\(row.name) · 合并 \(row.processCount) 个进程；只统计可读取的计数器")
+                                .help("\(row.name) · 点击追踪 · 合并 \(row.processCount) 个进程；只统计可读取的计数器")
                             Spacer(minLength: 5)
                             Text(formatted(row, metric: metric))
                                 .monospacedDigit()
@@ -146,7 +153,7 @@ struct ApplicationUsageSection: View {
                                 .fixedSize()
                                 .foregroundStyle(.primary)
                         }
-                        .font(.caption)
+                        .font(.system(size: 13))
                         .padding(.horizontal, 4)
                         .frame(height: 28)
                         .background {
